@@ -1083,12 +1083,19 @@ class MainActivity : Activity() {
                 toast("Sélectionnez une loi / اختر قانونا")
             } else {
                 val law = lawDocuments.firstOrNull { it.title.normalizedLawTitle() == title.normalizedLawTitle() }
-                if (law?.uri?.startsWith("internal://") == true) File(filesDir, law.uri.removePrefix("internal://")).delete()
-                lawDocuments.removeAll { it.title.normalizedLawTitle() == title.normalizedLawTitle() }
-                selectedLawTitle = null
-                lawManagementMode = false
-                saveLocalData()
-                renderLawGrid(lawResults, "")
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Supprimer cette loi ? / حذف هذا القانون؟")
+                    .setMessage(title)
+                    .setNegativeButton("Annuler / إلغاء", null)
+                    .setPositiveButton("Supprimer / حذف") { _, _ ->
+                        if (law?.uri?.startsWith("internal://") == true) File(filesDir, law.uri.removePrefix("internal://")).delete()
+                        lawDocuments.removeAll { it.title.normalizedLawTitle() == title.normalizedLawTitle() }
+                        selectedLawTitle = null
+                        lawManagementMode = false
+                        saveLocalData()
+                        renderLawGrid(lawResults, "")
+                    }
+                    .show()
             }
         }, marginWeightParams(8, 1f))
     }
@@ -1881,9 +1888,15 @@ class MainActivity : Activity() {
         val options = arrayOf("Modifier / تعديل", "Supprimer / حذف")
         AlertDialog.Builder(this).setTitle("Mise à jour / التحديث").setItems(options) { _, selected ->
             if (selected == 0) showUpdateDialog(record, index) else {
-                caseUpdates[caseKey(record)]?.removeAt(index)
-                saveLocalData()
-                showCaseDetails(record)
+                AlertDialog.Builder(this)
+                    .setTitle("Supprimer cette mise à jour ? / حذف هذا التحديث؟")
+                    .setNegativeButton("Annuler / إلغاء", null)
+                    .setPositiveButton("Supprimer / حذف") { _, _ ->
+                        caseUpdates[caseKey(record)]?.removeAt(index)
+                        saveLocalData()
+                        showCaseDetails(record)
+                    }
+                    .show()
             }
         }.setNegativeButton("إلغاء", null).show()
     }
