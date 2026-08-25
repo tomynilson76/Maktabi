@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#17212B</color>
+    <color name="muted_ink">#66727D</color>
+    <color name="paper">#F7F8F6</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="gold">#C58B2A</color>
+    <color name="gold_light">#F6E8C7</color>
+    <color name="green">#24735D</color>
+    <color name="green_light">#DDEEE8</color>
+    <color name="line">#E2E6E3</color>
+</resources>
