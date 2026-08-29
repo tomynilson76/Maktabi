@@ -1390,7 +1390,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(96))
         }
-        content.addView(bilingualLabel("LUNDI, 24 AOÛT 2026", "١١ ربيع الأول ١٤٤٨", 18, Color.BLACK, true))
+        content.addView(bilingualLabel(homeFrenchDate(), homeArabicDate(), 18, Color.BLACK, true))
         val searchResults = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(searchBar("Rechercher un nom, numéro, téléphone ou date / بحث", "Rechercher / بحث") { query ->
             renderSearchResults(searchResults, query)
@@ -1726,8 +1726,8 @@ class MainActivity : Activity() {
                     row.animate()
                         .alpha(0f)
                         .translationY(-dp(18).toFloat())
-                        .setStartDelay(index * 50L)
-                        .setDuration(260)
+                        .setStartDelay(index * 70L)
+                        .setDuration(360)
                         .setInterpolator(AccelerateDecelerateInterpolator())
                         .start()
                 }
@@ -1747,6 +1747,23 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://tadjrib.mjustice.dz/login.php"))
         runCatching { startActivity(Intent.createChooser(intent, "Choisir un navigateur / اختر المتصفح")) }
             .onFailure { toast("Aucun navigateur disponible / لا يوجد متصفح متاح") }
+    }
+
+    private fun homeFrenchDate(): String =
+        SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.FRENCH)
+            .format(Calendar.getInstance().time)
+            .uppercase(Locale.FRENCH)
+
+    private fun homeArabicDate(): String {
+        val calendar = Calendar.getInstance()
+        val arabicDays = arrayOf("", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت")
+        val arabicMonths = arrayOf(
+            "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+            "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+        )
+        val day = String.format(Locale.US, "%02d", calendar.get(Calendar.DAY_OF_MONTH))
+        val year = calendar.get(Calendar.YEAR).toString()
+        return "${arabicDays[calendar.get(Calendar.DAY_OF_WEEK)]}، $day ${arabicMonths[calendar.get(Calendar.MONTH)]} $year"
     }
 
     private fun showCalendarPage(addToHistory: Boolean = true) {
