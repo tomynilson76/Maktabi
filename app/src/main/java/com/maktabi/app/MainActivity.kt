@@ -222,6 +222,26 @@ class MainActivity : Activity() {
         if (handleSharedContent(intent)) showDashboard() else showWelcome()
     }
 
+    override fun setContentView(view: View) {
+        super.setContentView(view)
+        view.alpha = 0f
+        view.translationX = dp(18).toFloat()
+        view.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setDuration(280)
+            .setInterpolator(AccelerateDecelerateInterpolator())
+            .start()
+        view.post { installButtonAnimations(view) }
+    }
+
+    private fun installButtonAnimations(view: View) {
+        if (view is Button) view.addTactilePressAnimation()
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) installButtonAnimations(view.getChildAt(index))
+        }
+    }
+
     private fun useAuthAccount() {
         account = authAccount
     }
@@ -868,13 +888,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(paper)
         }
+        fun profileRow(french: String, arabic: String, value: String): View = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label(french, 14, muted, false), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label(value, 16, ink, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1.2f))
+            addView(label(arabic, 14, muted, false).apply { gravity = Gravity.RIGHT; textDirection = View.TEXT_DIRECTION_RTL }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
         if (profileViewMode) {
-            val photoView = ImageView(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(120), dp(120))
-                if (savedPhoto.isNullOrBlank()) setImageResource(R.drawable.profil_icon) else setImageURI(android.net.Uri.parse(savedPhoto))
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setOnClickListener { showProfilePhotoOptions() }
-            }
             val genderRes = when (gender.lowercase()) {
                 "femme", "female", "مرأة" -> R.drawable.profil_icon
                 else -> R.drawable.profil_icon
@@ -884,23 +905,22 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(24), dp(20), dp(24), dp(30))
                 addView(ImageView(this@MainActivity).apply { setImageResource(genderRes); scaleType = ImageView.ScaleType.CENTER_INSIDE }, LinearLayout.LayoutParams(dp(50), dp(50)))
-                addView(photoView, marginParams(0, 10, 0, 16))
                 addView(label("$first $last", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
-                addView(label(gender.ifBlank { "Non spécifié / غير محدد" }, 16, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
-                addView(label(email, 15, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
-                addView(label(phone, 15, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 20))
+                addView(profileRow("Genre", "الجنس", gender.ifBlank { "Non spécifié" }), marginParams(0, 4, 0, 4))
+                addView(profileRow("Email", "البريد الإلكتروني", email), marginParams(0, 4, 0, 4))
+                addView(profileRow("Téléphone", "الهاتف", phone), marginParams(0, 4, 0, 20))
                 addView(bilingualLabel("Cas gérés", "الملفات المدارة", 15, ink, true), marginParams(0, 0, 0, 4))
-                addView(bilingualLabel("Dossiers en cours: $activeCases", "ملفات جارية: $activeCases", 14, muted, false), marginParams(0, 2, 0, 0))
-                addView(bilingualLabel("Plaintes en cours / شكاوى جارية: $activeComplaints", "شكاوى جارية: $activeComplaints", 14, muted, false), marginParams(0, 2, 0, 0))
-                addView(bilingualLabel("Fermés / مغلقة: $closedCases", "أرشيف: $closedCases", 14, muted, false), marginParams(0, 2, 0, 0))
+                addView(profileRow("Dossiers en cours", "ملفات جارية", activeCases.toString()), marginParams(0, 2, 0, 0))
+                addView(profileRow("Plaintes en cours", "شكاوى جارية", activeComplaints.toString()), marginParams(0, 2, 0, 0))
+                addView(profileRow("Fermés", "أرشيف", closedCases.toString()), marginParams(0, 2, 0, 0))
                 addView(bilingualLabel("Impôts", "الضرائب", 15, ink, true), marginParams(0, 18, 0, 4))
-                addView(bilingualLabel(impots.ifBlank { "0" }, impots.ifBlank { "0" }, 16, green, true))
+                addView(profileRow("Impôts", "الضرائب", impots.ifBlank { "0" }))
                 addView(bilingualLabel("CASNOS", "كاسنوس", 15, ink, true), marginParams(0, 12, 0, 4))
-                addView(bilingualLabel(casnos.ifBlank { "0" }, casnos.ifBlank { "0" }, 16, green, true))
+                addView(profileRow("CASNOS", "كاسنوس", casnos.ifBlank { "0" }))
                 addView(bilingualLabel("Cotisation", "الاشتراكات", 15, ink, true), marginParams(0, 12, 0, 4))
-                addView(bilingualLabel(subscriptions.ifBlank { "0" }, subscriptions.ifBlank { "0" }, 16, green, true))
+                addView(profileRow("Cotisation", "الاشتراكات", subscriptions.ifBlank { "0" }))
                 addView(bilingualLabel("Loyer", "الكراء", 15, ink, true), marginParams(0, 12, 0, 4))
-                addView(bilingualLabel(rent.ifBlank { "0" }, rent.ifBlank { "0" }, 16, green, true))
+                addView(profileRow("Loyer", "الكراء", rent.ifBlank { "0" }))
                 addView(Button(this@MainActivity).apply {
                     text = "Modifier / تعديل"
                     setTextColor(Color.WHITE)
@@ -1758,12 +1778,13 @@ class MainActivity : Activity() {
         val calendar = Calendar.getInstance()
         val arabicDays = arrayOf("", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت")
         val arabicMonths = arrayOf(
-            "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
-            "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+            "محرم", "صفر", "ربيع الأول", "ربيع الثاني", "جمادى الأولى", "جمادى الثانية",
+            "رجب", "شعبان", "رمضان", "شوال", "ذو القعدة", "ذو الحجة"
         )
-        val day = String.format(Locale.US, "%02d", calendar.get(Calendar.DAY_OF_MONTH))
-        val year = calendar.get(Calendar.YEAR).toString()
-        return "${arabicDays[calendar.get(Calendar.DAY_OF_WEEK)]}، $day ${arabicMonths[calendar.get(Calendar.MONTH)]} $year"
+        val hijri = android.icu.util.IslamicCalendar().apply { timeInMillis = calendar.timeInMillis }
+        val day = String.format(Locale.US, "%02d", hijri.get(android.icu.util.IslamicCalendar.DAY_OF_MONTH))
+        val year = hijri.get(android.icu.util.IslamicCalendar.YEAR).toString()
+        return "${arabicDays[calendar.get(Calendar.DAY_OF_WEEK)]}، $day ${arabicMonths[hijri.get(android.icu.util.IslamicCalendar.MONTH)]} $year"
     }
 
     private fun showCalendarPage(addToHistory: Boolean = true) {
