@@ -4900,11 +4900,25 @@ class MainActivity : Activity() {
             "femme", "female", "مرأة" -> R.drawable.profil_icon
             else -> R.drawable.profil_icon
         }
-        drawer.addView(ImageView(this@MainActivity).apply {
-            setImageResource(genderRes)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LinearLayout.LayoutParams(-1, dp(90))
-        }, LinearLayout.LayoutParams(-1, dp(90)))
+        val firstName = account.getString("first", "").orEmpty().trim()
+        val lastName = account.getString("last", "").orEmpty().trim()
+        val email = account.getString("email", "").orEmpty().trim()
+        drawer.addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            isClickable = true
+            setOnClickListener {
+                profileViewMode = true
+                closeDrawer()
+                root.postDelayed({ showEditProfile() }, 220)
+            }
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(genderRes)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }, LinearLayout.LayoutParams(-1, dp(90)))
+            addView(label("$firstName $lastName".trim().ifBlank { "Maktabi" }, 17, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 0))
+            addView(label(email, 13, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 10))
+        }, LinearLayout.LayoutParams(-1, -2))
         drawer.addView(menuDivider())
         val menuItems = listOf(
             "Home" to "الرئيسية",
