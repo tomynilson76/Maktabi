@@ -90,6 +90,49 @@ class MainActivity : Activity() {
     private fun profileLogoResource(gender: String): Int =
         if (gender.lowercase() in listOf("femme", "female", "مرأة")) R.drawable.femalelogo else R.drawable.manlogo
 
+    private val jurisdictionChoices = listOf(
+        "Tribunal    محكمة",
+        "Cour    مجلس",
+        "Cour supreme    محكمة عليا",
+        "Tribunal Administratif    محكمة إدارية",
+        "Cour Administratif    محكمة الاستئناف إداري",
+        "Conseil d'État    مجلس الدولة",
+        "محكمة الجنايات الابتدائية",
+        "محكمة الجنايات الاستئنافية",
+        "محكمة الجنايات الابتدائية الإضافية",
+        "محكمة الجنايات الاستئنافية الإضافية"
+    )
+
+    private val caseTypeChoices = listOf(
+        "Civil    مدني",
+        "Foncière    عقاري",
+        "Statut personnel    أحوال شخصية",
+        "Statut personnel branche 1    أحوال شخصية فرع 1",
+        "Statut personnel branche 2    أحوال شخصية فرع 2",
+        "Sociale    اجتماعي",
+        "Référés    استعجالي",
+        "Contraventions    مخالفات",
+        "Délits    جنح",
+        "Délits branche 1    جنح فرع 1",
+        "Délits branche 2    جنح فرع 2",
+        "Délits branche 3    جنح فرع 3",
+        "Délits branche 4    جنح فرع 4",
+        "Criminel    جنايات",
+        "Mineurs    أحداث",
+        "Administratif    إداري",
+        "Commercial    تجاري",
+        "Difficultés d'exécution    اشكالات التنفيذ",
+        "Ventes immobilières    بيوع عقارية",
+        "Application des peines    تطبيق العقوبات",
+        "Chambre d'accusation    غرفة الاتهام",
+        "Maritime    بحري",
+        "Convocation directe    استدعاء مباشر",
+        "Comparution immédiate    مثول فوري",
+        "Instruction    تحقيق",
+        "Reconnaissance préalable de culpabilité    اعتراف مسبق بالذنب",
+        "Autres    غير ذلك"
+    )
+
     private fun profileAvatar(gender: String, size: Int): View = FrameLayout(this).apply {
         val logo = ImageView(this@MainActivity).apply {
             setImageResource(profileLogoResource(gender))
@@ -1160,11 +1203,13 @@ class MainActivity : Activity() {
 
     private fun goBackToPreviousPage() {
         if (pageHistory.isEmpty()) {
-            showDashboard()
+            if (authAccount.getString("email", "").isNullOrBlank()) showWelcome() else showDashboard()
             return
         }
         currentPage = pageHistory.removeAt(pageHistory.lastIndex)
         when (currentPage) {
+            "welcome" -> showWelcome()
+            "register" -> showRegistration()
             "dossiers" -> showDossiersPage(false)
             "archive" -> showDossiersPage(true)
             "updates" -> showUpdatesPage()
@@ -1476,7 +1521,7 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         val records = recoursRecords()
         if (records.isEmpty()) {
-            addView(statCard("", "Aucun recours actuellement", "لا يوجد طعون حاليا", muted), LinearLayout.LayoutParams(0, dp(360), 1f))
+            addView(statCard("0", "Aucun recours actuellement", "لا يوجد طعون حاليا", muted), LinearLayout.LayoutParams(0, dp(150), 1f))
         } else {
             val cards = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
             records.forEachIndexed { index, record ->
@@ -1962,7 +2007,7 @@ class MainActivity : Activity() {
         form.addView(adverseRow, marginParams(0, 14, 0, 0))
         var selectedAdverseStatus = "غ موقوف"
         form.addView(statusInput("حالة المتهم", selectedAdverseStatus) { selectedAdverseStatus = it }, marginParams(0, 8, 0, 0))
-        val jurisdictionOptions = listOf("Tribunal    محكمة", "Cour    مجلس", "Cour supreme    محكمة عليا", "Tribunal Administratif    محكمة إدارية", "Cour Administratif    محكمة الاستئناف إداري", "Conseil d’État    مجلس الدولة")
+        val jurisdictionOptions = jurisdictionChoices
         var selectedJurisdiction = ""
         form.addView(dropdownField("Juridiction", "الجهة", jurisdictionOptions) { position ->
             selectedJurisdiction = jurisdictionOptions[position]
@@ -1973,7 +2018,7 @@ class MainActivity : Activity() {
         val commune = bilingualField("Commune", "بلدية", false)
         val other = bilingualField("Autres", "غير ذلك", false)
         other.first.visibility = View.GONE
-        val typeOptions = listOf("Civil    مدني", "Foncière    عقاري", "Statut personnel    أحوال شخصية", "Sociale    إجتماعي", "Référés    إستعجالي", "Contraventions    مخالفات", "Délits    جنح", "Criminel    جنايات", "Mineurs    أحداث", "Administratif    إداري", "Autres    غير ذلك")
+        val typeOptions = caseTypeChoices
         var selectedType = ""
         val typeField = dropdownField("Type", "النوع", typeOptions) { position ->
             selectedType = typeOptions[position]
@@ -2121,6 +2166,8 @@ class MainActivity : Activity() {
         val dropdown = AutoCompleteTextView(this).apply {
             hint = "Choisir / اختر"
             textSize = 15f
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
             setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, options))
             threshold = 0
             inputType = InputType.TYPE_NULL
@@ -2340,10 +2387,10 @@ class MainActivity : Activity() {
             content.addView(bilingualLabel("Dossiers en cours", "الملفات الجارية", 19, green, true), marginParams(0, 26, 0, 10))
             content.addView(currentCasesColumn)
             renderCaseColumn(currentCasesColumn, false, "")
-            content.addView(bilingualLabel("Plaintes en cours / شكاوى جارية", "شكاوى جارية", 19, green, true), marginParams(0, 26, 0, 10))
+            content.addView(bilingualLabel("Plaintes en cours", "شكاوى جارية", 19, green, true), marginParams(0, 26, 0, 10))
             content.addView(currentComplaintsColumn)
             renderComplaintColumn(currentComplaintsColumn, false, "")
-            content.addView(bilingualLabel("Dossiers Archivés / مغلقة", "أرشيف الملفات", 19, muted, true), marginParams(0, 26, 0, 10))
+            content.addView(bilingualLabel("Dossiers Archivés", "أرشيف الملفات", 19, muted, true), marginParams(0, 26, 0, 10))
             content.addView(archivedCasesColumn)
             renderCaseColumn(archivedCasesColumn, true, "")
             content.addView(bilingualLabel("Plaintes Archivées", "أرشيف الشكاوى", 19, muted, true), marginParams(0, 26, 0, 10))
@@ -3083,8 +3130,6 @@ class MainActivity : Activity() {
         val content = pageContent("Lois", "قوانين")
         val lawResults = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         activeLawResults = lawResults
-        content.addView(bilingualLabel("Recherche de lois", "البحث عن قانون", 18, ink, true), marginParams(0, 0, 0, 10))
-        content.addView(lawManagementBar(lawResults), marginParams(0, 0, 0, 10))
         content.addView(searchBar("Rechercher une loi / البحث عن قانون", "Rechercher / بحث") { query -> renderLawGrid(lawResults, query) })
         content.addView(lawResults, marginParams(0, 10, 0, 0))
         renderLawGrid(lawResults, "")
@@ -4323,14 +4368,14 @@ class MainActivity : Activity() {
         }
         var selectedAdverseStatus = record.adverseStatus.ifBlank { "غ موقوف" }
         val adverseStatus = statusInput("حالة المتهم", selectedAdverseStatus) { selectedAdverseStatus = it }
-        val jurisdictionOptions = listOf("Tribunal    محكمة", "Cour    مجلس", "Cour supreme    محكمة عليا", "Tribunal Administratif    محكمة إدارية", "Cour Administratif    محكمة الاستئناف إداري", "Conseil d’État    مجلس الدولة")
+        val jurisdictionOptions = jurisdictionChoices
         val jurisdiction = dropdownField("Juridiction", "الجهة", jurisdictionOptions) { }
         (jurisdiction as LinearLayout).getChildAt(1).let { it as AutoCompleteTextView }.setText(record.jurisdiction, false)
         var selectedWilaya = record.wilaya
         val wilayaField = dropdownField("Wilaya", "ولاية", algeriaWilayas) { position -> selectedWilaya = algeriaWilayas[position] }
         val daira = EditText(this).apply { hint = "Daira / دائرة"; setText(record.daira) }
         val commune = EditText(this).apply { hint = "Commune / بلدية"; setText(record.commune) }
-        val typeOptions = listOf("Civil    مدني", "Foncière    عقاري", "Statut personnel    أحوال شخصية", "Statut personnel branche 1    أحوال شخصية فرع 1", "Statut personnel branche 2    أحوال شخصية فرع 2", "Sociale    اجتماعي", "Référés    استعجالي", "Contraventions    مخالفات", "Délits    جنح", "Délits branche 1    جنح فرع 1", "Délits branche 2    جنح فرع 2", "Délits branche 3    جنح فرع 3", "Délits branche 4    جنح فرع 4", "Foncier branche 1    عقاري فرع 1", "Foncier branche 2    عقاري فرع 2", "Commercial    تجاري", "Ventes immobilières    بيوع عقارية", "Difficultés d'exécution    اشكالات التنفيذ", "Chambre d'accusation    غرفة الاتهام", "Chambre d'application des peines    غرفة تطبيق العقوبات", "Criminel    جنايات", "Mineurs    أحداث", "Administratif    إداري", "استدعاء مباشر", "مثول فوري", "تحقيق", "غير ذلك autre")
+        val typeOptions = caseTypeChoices
         val type = dropdownField("Type", "النوع", typeOptions) { }
         (type as LinearLayout).getChildAt(1).let { it as AutoCompleteTextView }.setText(record.type, false)
         val form = LinearLayout(this).apply {
