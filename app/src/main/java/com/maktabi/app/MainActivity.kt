@@ -89,6 +89,37 @@ class MainActivity : Activity() {
 
     private fun profileLogoResource(gender: String): Int =
         if (gender.lowercase() in listOf("femme", "female", "مرأة")) R.drawable.femalelogo else R.drawable.manlogo
+
+    private fun profileAvatar(gender: String, size: Int): View = FrameLayout(this).apply {
+        val logo = ImageView(this@MainActivity).apply {
+            setImageResource(profileLogoResource(gender))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+        }
+        addView(logo, FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER))
+        val onlineDot = View(this@MainActivity).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(50, 190, 111))
+                setStroke(dp(2), Color.WHITE)
+            }
+        }
+        addView(onlineDot, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.BOTTOM or Gravity.LEFT).apply {
+            leftMargin = dp(6)
+            bottomMargin = dp(4)
+        })
+        ValueAnimator.ofFloat(1f, 1.18f).apply {
+            duration = 850
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { animation ->
+                val scale = animation.animatedValue as Float
+                onlineDot.scaleX = scale
+                onlineDot.scaleY = scale
+                onlineDot.alpha = 1.25f - (scale / 4f)
+            }
+            start()
+        }
+    }
     private var currentCases = 0
     private var archivedCases = 0
     private var hearingCount = 0
@@ -906,14 +937,12 @@ class MainActivity : Activity() {
             addView(label(arabic, 16, muted, false).apply { gravity = Gravity.RIGHT; textDirection = View.TEXT_DIRECTION_RTL }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         if (profileViewMode) {
-            val genderRes = profileLogoResource(gender)
             val content = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(24), dp(20), dp(24), dp(30))
-                addView(ImageView(this@MainActivity).apply { setImageResource(genderRes); scaleType = ImageView.ScaleType.CENTER_INSIDE }, LinearLayout.LayoutParams(dp(90), dp(90)))
+                addView(profileAvatar(gender, 90), LinearLayout.LayoutParams(dp(90), dp(90)))
                 addView(label("$first $last", 24, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 8))
-                addView(profileRow("Genre", "الجنس", gender.ifBlank { "Non spécifié" }), marginParams(0, 4, 0, 4))
                 addView(profileRow("Email", "البريد الإلكتروني", email), marginParams(0, 4, 0, 4))
                 addView(profileRow("Téléphone", "الهاتف", phone), marginParams(0, 4, 0, 20))
                 addView(bilingualLabel("Cas gérés", "ملفات مدارة", 15, ink, true), marginParams(0, 0, 0, 4))
@@ -1346,6 +1375,7 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
         if (currentPage == "dashboard") {
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(48), dp(1)))
             addView(ImageView(this@MainActivity).apply {
                 setImageResource(R.drawable.maktabi_logo)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -1685,7 +1715,7 @@ class MainActivity : Activity() {
                         expandButtons.translationY = 0f
                         lowerButtons.translationY = 0f
                     }
-                }, 360)
+                }, 430)
             }
         }
         addView(arrow, LinearLayout.LayoutParams(-1, dp(42)))
@@ -4875,10 +4905,7 @@ class MainActivity : Activity() {
                 closeDrawer()
                 root.postDelayed({ showEditProfile() }, 220)
             }
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(genderRes)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-            }, LinearLayout.LayoutParams(-1, dp(90)))
+            addView(profileAvatar(gender, 90), LinearLayout.LayoutParams(dp(90), dp(90)))
             addView(label("$firstName $lastName".trim().ifBlank { "Maktabi" }, 17, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 0))
             addView(label(email, 13, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 10))
         }, LinearLayout.LayoutParams(-1, -2))
