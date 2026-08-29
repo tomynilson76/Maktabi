@@ -664,6 +664,7 @@ class MainActivity : Activity() {
                 setTextColor(Color.WHITE)
                 background = roundedSurface(bottomGreen)
                 elevation = dp(2).toFloat()
+                addTactilePressAnimation()
                 setOnClickListener {
                     val savedEmail = authAccount.getString("email", "")
                     val savedPassword = authAccount.getString("password", "")
@@ -691,6 +692,7 @@ class MainActivity : Activity() {
                 setTextColor(Color.WHITE)
                 background = roundedSurface(bottomGreen)
                 elevation = dp(2).toFloat()
+                addTactilePressAnimation()
                 setOnClickListener { showRegistration() }
             }, marginParams(0, 10, 0, 0))
         }

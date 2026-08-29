@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -79,7 +80,29 @@ fun Context.actionButton(text: String, action: () -> Unit): Button = Button(this
     setTextColor(Color.WHITE)
     background = roundedSurface(bottomGreen)
     elevation = dp(2).toFloat()
+    addTactilePressAnimation()
     setOnClickListener { action() }
+}
+
+fun View.addTactilePressAnimation() {
+    setOnTouchListener { view, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> view.animate()
+                .scaleX(0.97f)
+                .scaleY(0.97f)
+                .translationY(view.context.dp(2).toFloat())
+                .setDuration(100)
+                .start()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .translationY(0f)
+                .setDuration(180)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
+                .start()
+        }
+        false
+    }
 }
 
 fun Context.statCard(value: String, french: String, arabic: String, accent: Int): View = LinearLayout(this).apply {
