@@ -853,6 +853,7 @@ class MainActivity : Activity() {
             val first = EditText(this@MainActivity).apply { hint = "Prénom / الاسم" }
             val last = EditText(this@MainActivity).apply { hint = "Nom / اللقب" }
             val email = EditText(this@MainActivity).apply { hint = "Email / بريد إلكتروني" }
+            val phone = EditText(this@MainActivity).apply { hint = "Téléphone / الهاتف"; inputType = InputType.TYPE_CLASS_PHONE }
             val password = EditText(this@MainActivity).apply { hint = "Mot de passe / كلمة المرور"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
             val confirm = EditText(this@MainActivity).apply { hint = "Confirmer le mot de passe / تأكيد كلمة المرور"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
             val genderGroup = RadioGroup(this@MainActivity).apply {
@@ -861,8 +862,10 @@ class MainActivity : Activity() {
                 addView(RadioButton(this@MainActivity).apply { text = "Homme / رجل"; isChecked = true })
                 addView(RadioButton(this@MainActivity).apply { text = "Femme / امرأة" })
             }
-            listOf(first, last, email, password, confirm).forEach { addView(styleInput(it), marginParams(0, 10, 0, 0)) }
+            listOf(first, last).forEach { addView(styleInput(it), marginParams(0, 10, 0, 0)) }
             addView(genderGroup, marginParams(0, 8, 0, 0))
+            addView(styleInput(phone), marginParams(0, 8, 0, 0))
+            listOf(email, password, confirm).forEach { addView(styleInput(it), marginParams(0, 10, 0, 0)) }
             addView(Button(this@MainActivity).apply {
                 text = "S'inscrire / تسجيل"
                 setTextColor(Color.WHITE)
@@ -877,7 +880,7 @@ class MainActivity : Activity() {
                             authAccount.edit().putString("email", registeredEmail).putString("password", password.text.toString()).apply()
                             useUserAccount(registeredEmail)
                             val selectedGender = if ((genderGroup.getChildAt(1) as RadioButton).isChecked) "Femme" else "Homme"
-                            account.edit().putString("first", first.text.toString()).putString("last", last.text.toString()).putString("email", registeredEmail).putString("password", password.text.toString()).putString("gender", selectedGender).apply()
+                            account.edit().putString("first", first.text.toString()).putString("last", last.text.toString()).putString("phone", phone.text.toString()).putString("email", registeredEmail).putString("password", password.text.toString()).putString("gender", selectedGender).apply()
                             showTransientMessage("Inscription réussie", "تم التسجيل بنجاح")
                             first.postDelayed({ useAuthAccount(); showWelcome() }, 900)
                         }
@@ -966,6 +969,10 @@ class MainActivity : Activity() {
             }
             root.addView(ScrollView(this).apply { addView(content) })
         } else {
+            val firstInput = styleInput(EditText(this).apply { setText(first); hint = "Prénom / الاسم" })
+            val lastInput = styleInput(EditText(this).apply { setText(last); hint = "Nom / اللقب" })
+            val emailInput = styleInput(EditText(this).apply { setText(email); hint = "Email / بريد إلكتروني"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; setSingleLine(true) })
+            val phoneInput = styleInput(EditText(this).apply { setText(phone); hint = "Téléphone / الهاتف"; inputType = InputType.TYPE_CLASS_PHONE })
             val genderGroup = RadioGroup(this).apply {
                 orientation = RadioGroup.HORIZONTAL
                 gravity = Gravity.CENTER
@@ -993,8 +1000,11 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(24), dp(20), dp(24), dp(30))
                 addView(profileImage, marginParams(0, 0, 0, 12))
-                addView(label("$first $last", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
+                addView(firstInput, marginParams(0, 0, 0, 6))
+                addView(lastInput, marginParams(0, 0, 0, 6))
                 addView(genderGroup, marginParams(0, 0, 0, 16))
+                addView(emailInput, marginParams(0, 0, 0, 6))
+                addView(phoneInput, marginParams(0, 0, 0, 6))
                 addView(styleInput(passwordInput), marginParams(0, 6, 0, 0))
                 addView(styleInput(confirmInput), marginParams(0, 6, 0, 0))
                 addView(bilingualLabel("Impôts", "الضرائب", 15, ink, true), marginParams(0, 18, 0, 4))
@@ -1015,10 +1025,10 @@ class MainActivity : Activity() {
                         elevation = dp(2).toFloat()
                         setOnClickListener {
                             val selectedGender = if ((genderGroup.getChildAt(1) as RadioButton).isChecked) "Femme" else "Homme"
-                            if (!validEmail(email)) showTransientMessage("Email incorrect", "البريد الإلكتروني خاطئ")
+                            if (!validEmail(emailInput.text.toString().trim())) showTransientMessage("Email incorrect", "البريد الإلكتروني خاطئ")
                             else if (passwordInput.text.toString() != confirmInput.text.toString()) showTransientMessage("Mots de passe incorrects", "كلمتا المرور غير متطابقتين")
                             else {
-                                account.edit().putString("gender", selectedGender).putString("password", passwordInput.text.toString()).putString("impots", impotsInput.text.toString()).putString("casnos", casnosInput.text.toString()).putString("subscriptions", subscriptionsInput.text.toString()).putString("rent", rentInput.text.toString()).apply()
+                                account.edit().putString("first", firstInput.text.toString().trim()).putString("last", lastInput.text.toString().trim()).putString("email", emailInput.text.toString().trim()).putString("phone", phoneInput.text.toString().trim()).putString("gender", selectedGender).putString("password", passwordInput.text.toString()).putString("impots", impotsInput.text.toString()).putString("casnos", casnosInput.text.toString()).putString("subscriptions", subscriptionsInput.text.toString()).putString("rent", rentInput.text.toString()).apply()
                                 profileViewMode = true
                                 showEditProfile()
                             }
@@ -1089,7 +1099,8 @@ class MainActivity : Activity() {
             return
         }
         if (currentPage == "register") {
-            goBackToPreviousPage()
+            useAuthAccount()
+            showWelcome()
             return
         }
         if (currentPage == "profile") {
