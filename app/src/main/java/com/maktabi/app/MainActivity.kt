@@ -281,7 +281,7 @@ class MainActivity : Activity() {
         private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     }
 
-    private data class ComplaintRecord(val number: String, val year: String, val title: String, val client: String, val phone: String, val adverse: String, val status: String = "En cours", val date: String = "", val notes: String = "", val jurisdiction: String = "", val type: String = "")
+    private data class ComplaintRecord(val number: String, val year: String, val title: String, val client: String, val phone: String, val adverse: String, val status: String = "En cours", val date: String = "", val notes: String = "", val jurisdiction: String = "", val type: String = "", val clientBirthday: String = "", val clientFather: String = "", val clientMother: String = "", val adverseBirthday: String = "", val adverseFather: String = "", val adverseMother: String = "", val wilaya: String = "", val daira: String = "", val commune: String = "", val articleText: String = "")
     private val complaintRecords = mutableListOf<ComplaintRecord>()
     private val complaintUpdates = mutableMapOf<String, MutableList<CaseUpdate>>()
     private var selectedComplaintTab = 0
@@ -5067,10 +5067,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(28), dp(28), dp(28), dp(28))
             setBackgroundColor(paper)
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.maktabi_logo)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-            }, LinearLayout.LayoutParams(dp(130), dp(84)))
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.maktabi_logo); scaleType = ImageView.ScaleType.CENTER_INSIDE }, LinearLayout.LayoutParams(dp(130), dp(84)))
             addView(label("Maktabi V 1.0", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 16))
             addView(label("Une application professionnelle et élégante, pensée pour garder votre cabinet dans votre poche, où que vous soyez. Gérez vos clients, dossiers, audiences, tâches et échéances depuis une seule plateforme, simplement et efficacement. Gagnez du temps, restez organisé et ne manquez plus aucune échéance importante.", 15, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 8))
             addView(label("تطبيق احترافي وأنيق يضع مكتبك في جيبك، لتبقى على اطلاع دائم بملفاتك أينما كنت. تطبيق لإدارة القضايا، الدعاوى، الجلسات، المهام والمواعيد القانونية من منصة واحدة بكل سهولة وفعالية. وفّر وقتك، نظّم ملفاتك، ولا تفوّت أي أجل قانوني مهم.", 15, ink, false).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_RTL }, marginParams(0, 0, 0, 20))
@@ -5080,10 +5077,7 @@ class MainActivity : Activity() {
             addView(label("محام معتمد لدى منظمة المحامين ناحية تيارت", 14, muted, false).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_RTL }, marginParams(0, 0, 0, 20))
             addView(label("Version 1.0", 14, muted, false).apply { gravity = Gravity.CENTER })
         }
-        setContentView(pageWithHeader(ScrollView(this).apply {
-            isFillViewport = true
-            addView(content, FrameLayout.LayoutParams(-1, -1))
-        }))
+        setContentView(pageWithHeader(ScrollView(this).apply { isFillViewport = true; addView(content, FrameLayout.LayoutParams(-1, -1)) }))
     }
 
     private fun showPlaintesPage() {
@@ -5178,7 +5172,7 @@ class MainActivity : Activity() {
                 isAllCaps = false
                 tabButtonStyle(index == selectedTab)
                 elevation = dp(2).toFloat()
-                setOnClickListener { selectedTab = index; selectedComplaintTab = index; refreshComplaintTabs(tabContainer, complaint, selectedTab) }
+                setOnClickListener { selectedTab = index; selectedComplaintTab = index; refreshComplaintTabs(panel, complaint, selectedTab) }
             }
             tabContainer.addView(btn, if (index == 0) LinearLayout.LayoutParams(0, dp(54), 1f) else marginWeightParams(8, 1f).apply { height = dp(54) })
         }
@@ -5345,7 +5339,7 @@ class MainActivity : Activity() {
         complaintRecords.forEach { c ->
             array.put(JSONObject().apply {
                 put("number", c.number); put("year", c.year); put("title", c.title); put("client", c.client); put("phone", c.phone); put("adverse", c.adverse); put("status", c.status); put("date", c.date); put("notes", c.notes)
-                put("jurisdiction", c.jurisdiction); put("type", c.type)
+                put("jurisdiction", c.jurisdiction); put("type", c.type); put("clientBirthday", c.clientBirthday); put("clientFather", c.clientFather); put("clientMother", c.clientMother); put("adverseBirthday", c.adverseBirthday); put("adverseFather", c.adverseFather); put("adverseMother", c.adverseMother); put("wilaya", c.wilaya); put("daira", c.daira); put("commune", c.commune); put("articleText", c.articleText)
             })
         }
         val updates = JSONObject()
@@ -5365,7 +5359,7 @@ class MainActivity : Activity() {
             val array = JSONArray(saved)
             for (index in 0 until array.length()) {
                 val item = array.getJSONObject(index)
-                complaintRecords.add(ComplaintRecord(item.optString("number"), item.optString("year"), item.optString("title"), item.optString("client"), item.optString("phone"), item.optString("adverse"), item.optString("status", "En cours"), item.optString("date"), item.optString("notes"), item.optString("jurisdiction"), item.optString("type")))
+                complaintRecords.add(ComplaintRecord(item.optString("number"), item.optString("year"), item.optString("title"), item.optString("client"), item.optString("phone"), item.optString("adverse"), item.optString("status", "En cours"), item.optString("date"), item.optString("notes"), item.optString("jurisdiction"), item.optString("type"), item.optString("clientBirthday"), item.optString("clientFather"), item.optString("clientMother"), item.optString("adverseBirthday"), item.optString("adverseFather"), item.optString("adverseMother"), item.optString("wilaya"), item.optString("daira"), item.optString("commune"), item.optString("articleText")))
             }
         }
         val updates = account.getString("complaintUpdates", "")
@@ -5382,43 +5376,64 @@ class MainActivity : Activity() {
     }
 
     private fun showAddComplaintDialog() {
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val scroll = ScrollView(this).apply { addView(form) }
         val numberInput = EditText(this).apply { hint = "N. Plainte / رقم الشكوى"; inputType = InputType.TYPE_CLASS_NUMBER }
         val yearInput = EditText(this).apply { hint = "Année / السنة"; inputType = InputType.TYPE_CLASS_NUMBER }
-        val titleInput = styleInput(EditText(this).apply { hint = "Titre / العنوان" })
-        val clientInput = styleInput(EditText(this).apply { hint = "Client / الزبون" })
-        val clientPhoneInput = styleInput(EditText(this).apply { hint = "Téléphone / الهاتف"; inputType = InputType.TYPE_CLASS_PHONE })
-        val adverseInput = styleInput(EditText(this).apply { hint = "Adverse / الخصم" })
-        val articleInput = styleInput(EditText(this).apply { hint = "Article de loi / نص المادة"; minLines = 2 })
-        val jurisdictionInput = AutoCompleteTextView(this).apply { hint = "Juridiction / الجهة"; gravity = Gravity.CENTER; setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, jurisdictionChoices)); threshold = 0; inputType = InputType.TYPE_NULL; isFocusable = false; setOnClickListener { showDropDown() } }
-        val authorityChoices = listOf("Procureur de la République    وكيل الجمهورية", "Juge d'instruction    قاضي التحقيق", "Procureur général    النائب العام")
-        val typeInput = AutoCompleteTextView(this).apply { hint = "Type / النوع"; gravity = Gravity.CENTER; setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, authorityChoices)); threshold = 0; inputType = InputType.TYPE_NULL; isFocusable = false; setOnClickListener { showDropDown() } }
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(numberInput, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(yearInput, LinearLayout.LayoutParams(0, -2, 1f))
-            })
-            addView(titleInput, marginParams(0, 8, 0, 0))
-            addView(clientInput, marginParams(0, 8, 0, 0))
-            addView(clientPhoneInput, marginParams(0, 8, 0, 0))
-            addView(adverseInput, marginParams(0, 8, 0, 0))
-            addView(articleInput, marginParams(0, 8, 0, 0))
-            addView(jurisdictionInput, marginParams(0, 8, 0, 0))
-            addView(typeInput, marginParams(0, 8, 0, 0))
+        form.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(styleInput(numberInput), LinearLayout.LayoutParams(0, -2, 1.35f)); addView(styleInput(yearInput), marginWeightParams(10, 0.8f)) })
+        data class ClientForm(val first: AutoCompleteTextView, val last: AutoCompleteTextView, val details: List<EditText>, val phone: EditText)
+        val clientForms = mutableListOf<ClientForm>()
+        val clientsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val suggestions = caseRecords.flatMap { caseClients(it) }.distinct()
+        fun addClientForm() {
+            val first = suggestedInput("Prénom", "الاسم")
+            val last = suggestedInput("Nom", "اللقب")
+            clientsContainer.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(first.first, LinearLayout.LayoutParams(0, -2, 1f)); addView(last.first, marginWeightParams(8, 1f)) }, marginParams(0, 12, 0, 0))
+            val details = additionalClientDetailsSection()
+            val phone = labeledInput("Tel", "هاتف")
+            clientsContainer.addView(details.first, marginParams(0, 8, 0, 0))
+            clientsContainer.addView(phone.first, marginParams(0, 8, 0, 0))
+            clientForms.add(ClientForm(first.second, last.second, details.second, phone.second))
+            listOf(first.second, last.second).forEach { it.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, suggestions)); it.threshold = 0 }
         }
-        AlertDialog.Builder(this).setTitle("Nouvelle plainte / شكوى جديدة").setView(form)
+        form.addView(bilingualLabel("Clients", "الزبائن", 15, ink, true), marginParams(0, 12, 0, 4))
+        addClientForm()
+        form.addView(clientsContainer)
+        form.addView(Button(this).apply { text = "Ajouter client\nإضافة زبون"; isAllCaps = false; setTextColor(green); setBackgroundColor(Color.TRANSPARENT); setOnClickListener { addClientForm() } }, LinearLayout.LayoutParams(-1, dp(52)))
+        val adverseFirst = suggestedInput("Prénom adverse", "اسم الخصم")
+        val adverseLast = suggestedInput("Nom adverse", "لقب الخصم")
+        val adverseDetails = additionalClientDetailsSection()
+        val adversePhone = labeledInput("Tel adverse", "هاتف الخصم")
+        form.addView(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(adverseFirst.first, LinearLayout.LayoutParams(0, -2, 1f)); addView(adverseLast.first, marginWeightParams(8, 1f)) }, marginParams(0, 12, 0, 0))
+        form.addView(adverseDetails.first, marginParams(0, 8, 0, 0))
+        form.addView(adversePhone.first, marginParams(0, 8, 0, 0))
+        val titleInput = styleInput(EditText(this).apply { hint = "Titre de la plainte / عنوان الشكوى" })
+        val articleInput = styleInput(EditText(this).apply { hint = "Article de loi / نص المادة"; minLines = 2; gravity = Gravity.TOP })
+        form.addView(titleInput, marginParams(0, 12, 0, 0))
+        form.addView(articleInput, marginParams(0, 8, 0, 0))
+        lateinit var jurisdictionField: View
+        var selectedJurisdiction = ""
+        jurisdictionField = dropdownField("Juridiction", "الجهة", jurisdictionChoices) { _ -> selectedJurisdiction = ((jurisdictionField as LinearLayout).getChildAt(1) as AutoCompleteTextView).text.toString() }
+        form.addView(jurisdictionField, marginParams(0, 8, 0, 0))
+        val authorityChoices = listOf("Procureur de la République    وكيل الجمهورية", "Juge d'instruction    قاضي التحقيق", "Procureur général    النائب العام")
+        lateinit var typeField: View
+        var selectedType = ""
+        typeField = dropdownField("Type", "النوع", authorityChoices) { _ -> selectedType = ((typeField as LinearLayout).getChildAt(1) as AutoCompleteTextView).text.toString() }
+        form.addView(typeField, marginParams(0, 8, 0, 0))
+        var selectedWilaya = ""
+        form.addView(dropdownField("Wilaya", "ولاية", algeriaWilayas) { position -> selectedWilaya = algeriaWilayas[position] }, marginParams(0, 8, 0, 0))
+        val daira = bilingualField("Daira", "دائرة", false)
+        val commune = bilingualField("Commune", "بلدية", false)
+        form.addView(daira.first, marginParams(0, 8, 0, 0))
+        form.addView(commune.first, marginParams(0, 8, 0, 0))
+        AlertDialog.Builder(this).setTitle("Nouvelle plainte / شكوى جديدة").setView(scroll)
             .setNegativeButton("Annuler / إلغاء", null)
             .setPositiveButton("Créer / إنشاء") { _, _ ->
-                val number = numberInput.text.toString().trim()
-                val year = yearInput.text.toString().trim()
-                if (number.isBlank() || year.isBlank() || titleInput.text.toString().isBlank() || clientInput.text.toString().isBlank()) {
-                    showTransientMessage("Numéro, année, titre et client obligatoires", "رقم الشكوى والسنة والعنوان والزبون إجبارية")
-                    return@setPositiveButton
-                }
-                val today = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date())
-                complaintRecords.add(ComplaintRecord(number, year, titleInput.text.toString().trim(), clientInput.text.toString().trim(), clientPhoneInput.text.toString().trim(), adverseInput.text.toString().trim(), "En cours", today, articleInput.text.toString().trim(), jurisdictionInput.text.toString(), typeInput.text.toString()))
+                val clients = clientForms.map { "${it.first.text} ${it.last.text}".trim() }.filter { it.isNotBlank() }
+                if (numberInput.text.isBlank() || yearInput.text.isBlank() || titleInput.text.isBlank() || clients.isEmpty()) { showTransientMessage("Numéro, année, titre et client obligatoires", "رقم الشكوى والسنة والعنوان والزبون إجبارية"); return@setPositiveButton }
+                val details = (0 until 3).map { index -> clientForms.map { it.details.getOrNull(index)?.text?.toString()?.trim().orEmpty() }.joinToString(" || ") }
+                val today = todayDisplay()
+                complaintRecords.add(ComplaintRecord(numberInput.text.toString().trim(), yearInput.text.toString().trim(), titleInput.text.toString().trim(), clients.joinToString(" || "), clientForms.map { it.phone.text.toString().trim() }.joinToString(" || "), "${adverseFirst.second.text} ${adverseLast.second.text}".trim(), "En cours", today, "", selectedJurisdiction, selectedType, details[0], details[1], details[2], adverseDetails.second[0].text.toString(), adverseDetails.second[1].text.toString(), adverseDetails.second[2].text.toString(), selectedWilaya, daira.second.text.toString().trim(), commune.second.text.toString().trim(), articleInput.text.toString().trim()))
                 saveComplaints()
                 showPlaintesPage()
             }.show()
