@@ -917,14 +917,14 @@ class MainActivity : Activity() {
                 addView(profileRow("Genre", "الجنس", gender.ifBlank { "Non spécifié" }), marginParams(0, 4, 0, 4))
                 addView(profileRow("Email", "البريد الإلكتروني", email), marginParams(0, 4, 0, 4))
                 addView(profileRow("Téléphone", "الهاتف", phone), marginParams(0, 4, 0, 20))
-                addView(bilingualLabel("Cas gérés", "الملفات المدارة", 15, ink, true), marginParams(0, 0, 0, 4))
+                addView(bilingualLabel("Cas gérés", "ملفات مدارة", 15, ink, true), marginParams(0, 0, 0, 4))
                 addView(profileRow("Dossiers en cours", "ملفات جارية", activeCases.toString()), marginParams(0, 2, 0, 0))
                 addView(profileRow("Plaintes en cours", "شكاوى جارية", activeComplaints.toString()), marginParams(0, 2, 0, 0))
-                addView(profileRow("Fermés", "أرشيف", closedCases.toString()), marginParams(0, 2, 0, 0))
-                addView(profileRow("Impôts", "الضرائب", impots.ifBlank { "0" }), marginParams(0, 18, 0, 0))
+                addView(profileRow("Archive", "أرشيف", closedCases.toString()), marginParams(0, 2, 0, 0))
+                addView(profileRow("Impôts", "ضرائب", impots.ifBlank { "0" }), marginParams(0, 18, 0, 0))
                 addView(profileRow("CASNOS", "كاسنوس", casnos.ifBlank { "0" }), marginParams(0, 12, 0, 0))
-                addView(profileRow("Cotisation", "الاشتراكات", subscriptions.ifBlank { "0" }), marginParams(0, 12, 0, 0))
-                addView(profileRow("Loyer", "الكراء", rent.ifBlank { "0" }), marginParams(0, 12, 0, 0))
+                addView(profileRow("Cotisation", "إشتراكات", subscriptions.ifBlank { "0" }), marginParams(0, 12, 0, 0))
+                addView(profileRow("Loyer", "كراء", rent.ifBlank { "0" }), marginParams(0, 12, 0, 0))
                 addView(Button(this@MainActivity).apply {
                     text = "Modifier / تعديل"
                     setTextColor(Color.WHITE)
@@ -941,10 +941,21 @@ class MainActivity : Activity() {
             val genderGroup = RadioGroup(this).apply {
                 orientation = RadioGroup.HORIZONTAL
                 gravity = Gravity.CENTER
-                val homme = RadioButton(this@MainActivity).apply { text = "Homme / رجل"; isChecked = gender.let { it.isBlank() || it.lowercase() in listOf("homme", "male", "رجل") } }
-                val femme = RadioButton(this@MainActivity).apply { text = "Femme / مرأة"; isChecked = gender.lowercase() in listOf("femme", "female", "مرأة") }
+                val homme = RadioButton(this@MainActivity).apply { id = View.generateViewId(); text = "Homme / رجل"; isChecked = gender.let { it.isBlank() || it.lowercase() in listOf("homme", "male", "رجل") } }
+                val femme = RadioButton(this@MainActivity).apply { id = View.generateViewId(); text = "Femme / مرأة"; isChecked = gender.lowercase() in listOf("femme", "female", "مرأة") }
                 addView(homme, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(femme, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            val profileImage = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(90), dp(90))
+                if (savedPhoto.isNullOrBlank()) setImageResource(profileLogoResource(gender)) else setImageURI(android.net.Uri.parse(savedPhoto))
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setOnClickListener { showProfilePhotoOptions() }
+            }
+            genderGroup.setOnCheckedChangeListener { _, checkedId ->
+                if (savedPhoto.isNullOrBlank()) {
+                    profileImage.setImageResource(if (checkedId == genderGroup.getChildAt(1).id) R.drawable.femalelogo else R.drawable.manlogo)
+                }
             }
             val passwordInput = EditText(this).apply { hint = "Mot de passe / كلمة المرور"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
             val confirmInput = EditText(this).apply { hint = "Confirmer / تأكيد"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
@@ -956,12 +967,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(24), dp(20), dp(24), dp(30))
-                addView(ImageView(this@MainActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(80), dp(80))
-                    if (savedPhoto.isNullOrBlank()) setImageResource(profileLogoResource(gender)) else setImageURI(android.net.Uri.parse(savedPhoto))
-                    scaleType = ImageView.ScaleType.CENTER_INSIDE
-                    setOnClickListener { showProfilePhotoOptions() }
-                }, marginParams(0, 0, 0, 12))
+                addView(profileImage, marginParams(0, 0, 0, 12))
                 addView(label("$first $last", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
                 addView(genderGroup, marginParams(0, 0, 0, 16))
                 addView(styleInput(passwordInput), marginParams(0, 6, 0, 0))
@@ -1471,6 +1477,8 @@ class MainActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD
             }
             addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        } else {
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
         }
         val menu = ImageButton(this@MainActivity).apply {
             contentDescription = "Menu / القائمة"
@@ -1775,6 +1783,12 @@ class MainActivity : Activity() {
                         .start()
                 }
             } else {
+                arrow.animate()
+                    .rotation(0f)
+                    .translationY(0f)
+                    .setDuration(360)
+                    .setInterpolator(AccelerateDecelerateInterpolator())
+                    .start()
                 listOf(lowerButtons, expandButtons).forEachIndexed { index, row ->
                     row.animate()
                         .alpha(0f)
