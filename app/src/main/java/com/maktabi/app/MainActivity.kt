@@ -1432,7 +1432,12 @@ class MainActivity : Activity() {
                 setOnClickListener { onBackPressed() }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
-        if (currentPage == "dashboard" || currentPage == "about") {
+        if (currentPage == "dashboard") {
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.maktabi_logo)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }, LinearLayout.LayoutParams(0, dp(54), 1f))
+        } else if (currentPage == "about") {
             val brand = TextView(this@MainActivity).apply {
                 text = "Maktabi V 1.0"
                 textSize = 15f
@@ -1661,6 +1666,10 @@ class MainActivity : Activity() {
 
     private fun quickAccessRow(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
+        layoutTransition = LayoutTransition().apply {
+            setDuration(360)
+            enableTransitionType(LayoutTransition.CHANGING)
+        }
         addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(actionButton("+  Nouveau dossier\n   ملف جديد") { showNewCaseDialog() }, LinearLayout.LayoutParams(0, dp(56), 1f))
@@ -1695,6 +1704,7 @@ class MainActivity : Activity() {
             expanded = !expanded
             arrow.animate()
                 .rotation(if (expanded) 180f else 0f)
+                .translationY(if (expanded) dp(4).toFloat() else 0f)
                 .setDuration(360)
                 .setInterpolator(AccelerateDecelerateInterpolator())
                 .start()
@@ -4980,9 +4990,13 @@ class MainActivity : Activity() {
         pageHistory.add(currentPage)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.CENTER
             setPadding(dp(28), dp(28), dp(28), dp(28))
             setBackgroundColor(paper)
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.maktabi_logo)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }, LinearLayout.LayoutParams(dp(130), dp(84)))
             addView(label("Maktabi V 1.0", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 16))
             addView(label("Une application professionnelle et élégante, pensée pour garder votre cabinet dans votre poche, où que vous soyez. Gérez vos clients, dossiers, audiences, tâches et échéances depuis une seule plateforme, simplement et efficacement. Gagnez du temps, restez organisé et ne manquez plus aucune échéance importante.", 15, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 8))
             addView(label("تطبيق احترافي وأنيق يضع مكتبك في جيبك، لتبقى على اطلاع دائم بملفاتك أينما كنت. تطبيق لإدارة القضايا، الدعاوى، الجلسات، المهام والمواعيد القانونية من منصة واحدة بكل سهولة وفعالية. وفّر وقتك، نظّم ملفاتك، ولا تفوّت أي أجل قانوني مهم.", 15, ink, false).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_RTL }, marginParams(0, 0, 0, 20))
@@ -4992,7 +5006,10 @@ class MainActivity : Activity() {
             addView(label("محام معتمد لدى منظمة المحامين ناحية تيارت", 14, muted, false).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_RTL }, marginParams(0, 0, 0, 20))
             addView(label("Version 1.0", 14, muted, false).apply { gravity = Gravity.CENTER })
         }
-        setContentView(pageWithHeader(ScrollView(this).apply { addView(content) }))
+        setContentView(pageWithHeader(ScrollView(this).apply {
+            isFillViewport = true
+            addView(content, FrameLayout.LayoutParams(-1, -1))
+        }))
     }
 
     private fun showPlaintesPage() {
