@@ -1,6 +1,7 @@
 package com.maktabi.app
 
 import android.animation.ValueAnimator
+import android.animation.LayoutTransition
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -1405,6 +1406,10 @@ class MainActivity : Activity() {
         content.addView(actionButton("Takdimati / تقديمات") { showTakdimatiPage() }, marginParams(0, 0, 0, 10))
         content.addView(actionButton("Plateforme digitale\nالأرضية الرقمية") { openDigitalPlatform() }, marginParams(0, 0, 0, 10))
         content.addView(facebookUpdatesCard(), marginParams(0, 20, 0, 0))
+        content.layoutTransition = LayoutTransition().apply {
+            setDuration(360)
+            enableTransitionType(LayoutTransition.CHANGING)
+        }
         scroll.addView(content)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
@@ -1660,31 +1665,65 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             addView(actionButton("Calendrier\nالجدول") { showCalendarPage() }, LinearLayout.LayoutParams(0, dp(56), 1f))
             addView(actionButton("Ajouter une plainte\nشكوى جديدة") { showAddComplaintDialog() }, marginWeightParams(10, 1f))
-            visibility = View.GONE
         }
         val lowerButtons = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(actionButton("Lois\nقوانين") { showLawsPage() }, LinearLayout.LayoutParams(0, dp(56), 1f))
             addView(actionButton("Emploi De Temp\nاستعمال الزمن") { showUpdatesPage() }, marginWeightParams(10, 1f))
-            visibility = View.GONE
         }
-        addView(expandButtons, marginParams(0, 0, 0, 10))
-        addView(lowerButtons, marginParams(0, 10, 0, 0))
+        val extraButtons = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(expandButtons, marginParams(0, 0, 0, 10))
+            addView(lowerButtons, marginParams(0, 10, 0, 0))
+        }
+        addView(extraButtons, marginParams(0, 0, 0, 10))
         val arrow = ImageButton(this@MainActivity).apply {
             contentDescription = "Afficher plus de raccourcis / إظهار المزيد"
             setImageResource(android.R.drawable.arrow_down_float)
             setColorFilter(bottomGreen)
             setBackgroundColor(Color.TRANSPARENT)
+            addTactilePressAnimation()
         }
         var expanded = false
         arrow.setOnClickListener {
             expanded = !expanded
-            expandButtons.visibility = if (expanded) View.VISIBLE else View.GONE
-            lowerButtons.visibility = if (expanded) View.VISIBLE else View.GONE
-            arrow.setImageResource(if (expanded) android.R.drawable.arrow_up_float else android.R.drawable.arrow_down_float)
-            val target = if (expanded) 1f else 0f
-            expandButtons.animate().alpha(target).setDuration(300).start()
-            lowerButtons.animate().alpha(target).setDuration(300).start()
+            arrow.animate()
+                .rotation(if (expanded) 180f else 0f)
+                .setDuration(360)
+                .setInterpolator(AccelerateDecelerateInterpolator())
+                .start()
+            if (expanded) {
+                extraButtons.visibility = View.VISIBLE
+                listOf(expandButtons, lowerButtons).forEachIndexed { index, row ->
+                    row.alpha = 0f
+                    row.translationY = -dp(18).toFloat()
+                    row.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setStartDelay(index * 70L)
+                        .setDuration(360)
+                        .setInterpolator(AccelerateDecelerateInterpolator())
+                        .start()
+                }
+            } else {
+                listOf(lowerButtons, expandButtons).forEachIndexed { index, row ->
+                    row.animate()
+                        .alpha(0f)
+                        .translationY(-dp(18).toFloat())
+                        .setStartDelay(index * 50L)
+                        .setDuration(260)
+                        .setInterpolator(AccelerateDecelerateInterpolator())
+                        .start()
+                }
+                extraButtons.postDelayed({
+                    if (!expanded) {
+                        extraButtons.visibility = View.GONE
+                        expandButtons.translationY = 0f
+                        lowerButtons.translationY = 0f
+                    }
+                }, 360)
+            }
         }
         addView(arrow, LinearLayout.LayoutParams(-1, dp(42)))
     }
