@@ -891,7 +891,6 @@ class MainActivity : Activity() {
         val casnos = account.getString("casnos", "") ?: ""
         val subscriptions = account.getString("subscriptions", "") ?: ""
         val rent = account.getString("rent", "") ?: ""
-        val savedPhoto = account.getString("photo", "")
         val activeCases = caseRecords.count { !it.disposed }
         val activeComplaints = complaintRecords.count { it.status == "En cours" }
         val closedCases = caseRecords.count { it.disposed }
@@ -948,14 +947,11 @@ class MainActivity : Activity() {
             }
             val profileImage = ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(90), dp(90))
-                if (savedPhoto.isNullOrBlank()) setImageResource(profileLogoResource(gender)) else setImageURI(android.net.Uri.parse(savedPhoto))
+                setImageResource(profileLogoResource(gender))
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setOnClickListener { showProfilePhotoOptions() }
             }
             genderGroup.setOnCheckedChangeListener { _, checkedId ->
-                if (savedPhoto.isNullOrBlank()) {
-                    profileImage.setImageResource(if (checkedId == genderGroup.getChildAt(1).id) R.drawable.femalelogo else R.drawable.manlogo)
-                }
+                profileImage.setImageResource(if (checkedId == genderGroup.getChildAt(1).id) R.drawable.femalelogo else R.drawable.manlogo)
             }
             val passwordInput = EditText(this).apply { hint = "Mot de passe / كلمة المرور"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
             val confirmInput = EditText(this).apply { hint = "Confirmer / تأكيد"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
@@ -1015,117 +1011,6 @@ class MainActivity : Activity() {
             root.addView(ScrollView(this).apply { addView(content) })
         }
         setContentView(pageWithHeader(root))
-    }
-
-    private fun showProfilePhotoOptions() {
-        val options = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(Button(this@MainActivity).apply {
-                text = "Gallerie / معرض الصور"
-                setOnClickListener { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 901) }
-            }, marginParams(0, 0, 0, 8))
-            addView(Button(this@MainActivity).apply {
-                text = "Supprimer / حذف"
-                setOnClickListener {
-                    account.edit().remove("photo").apply()
-                    showTransientMessage("Photo supprimée", "تم حذف الصورة")
-                    if (currentPage == "profile") showEditProfile()
-                }
-            }, marginParams(0, 0, 0, 8))
-        }
-        AlertDialog.Builder(this).setTitle("Photo de profil").setView(options).setNegativeButton("Annuler / إلغاء", null).show()
-    }
-
-    private fun showCropPhotoDialog(uri: android.net.Uri) {
-        val inputStream = contentResolver.openInputStream(uri)
-        val bitmap = BitmapFactory.decodeStream(inputStream)
-        inputStream?.close()
-        if (bitmap == null) { toast("Impossible de charger l'image"); return }
-        val cropSize = dp(180)
-        val dialog = android.app.AlertDialog.Builder(this).create()
-        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)) }
-        val imageContainer = FrameLayout(this)
-        val imageView = ImageView(this).apply {
-            setImageBitmap(bitmap)
-            scaleType = ImageView.ScaleType.MATRIX
-            minimumWidth = dp(300)
-            minimumHeight = dp(300)
-        }
-        val circleOverlay = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(cropSize, cropSize, Gravity.CENTER)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(3), Color.WHITE)
-                setColor(Color.TRANSPARENT)
-            }
-        }
-        var scale = 1f
-        var lastTouchX = 0f
-        var lastTouchY = 0f
-        var posX = 0f
-        var posY = 0f
-        val matrix = Matrix()
-        imageView.post {
-            val ivw = imageView.width
-            val ivh = imageView.height
-            val bmpw = bitmap.width.toFloat()
-            val bmph = bitmap.height.toFloat()
-            val scaleX = ivw / bmpw
-            val scaleY = ivh / bmph
-            scale = kotlin.math.max(scaleX, scaleY)
-            matrix.setScale(scale, scale)
-            matrix.postTranslate((ivw - bmpw * scale) / 2f, (ivh - bmph * scale) / 2f)
-            imageView.imageMatrix = matrix
-        }
-        imageView.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { lastTouchX = event.x; lastTouchY = event.y; true }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.x - lastTouchX
-                    val dy = event.y - lastTouchY
-                    matrix.postTranslate(dx, dy)
-                    imageView.imageMatrix = matrix
-                    lastTouchX = event.x
-                    lastTouchY = event.y
-                    true
-                }
-                MotionEvent.ACTION_POINTER_DOWN -> true
-                MotionEvent.ACTION_POINTER_UP -> true
-                else -> false
-            }
-        }
-        imageContainer.addView(imageView)
-        imageContainer.addView(circleOverlay)
-        container.addView(imageContainer, LinearLayout.LayoutParams(-1, dp(320)))
-        val buttons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            addView(Button(this@MainActivity).apply {
-                text = "Enregistrer / حفظ"
-                setTextColor(Color.WHITE)
-                background = roundedSurface(bottomGreen)
-                setOnClickListener {
-                    val result = createCircularBitmap(bitmap, matrix, imageView.width, imageView.height, cropSize)
-                    val saved = java.io.File(filesDir, "profile_crop_${System.currentTimeMillis()}.png")
-                    result.compress(Bitmap.CompressFormat.PNG, 100, saved.outputStream())
-                    account.edit().putString("photo", android.net.Uri.fromFile(saved).toString()).apply()
-                    dialog.dismiss()
-                    showTransientMessage("Photo enregistrée", "تم حفظ الصورة")
-                    if (currentPage == "profile") showEditProfile()
-                }
-            }, LinearLayout.LayoutParams(0, dp(56), 1f))
-            addView(Button(this@MainActivity).apply {
-                text = "Annuler / إلغاء"
-                setTextColor(Color.WHITE)
-                background = roundedSurface(Color.rgb(183, 55, 55))
-                setOnClickListener { dialog.dismiss() }
-            }, LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(8), 0, 0, 0) })
-        }
-        container.addView(buttons, marginParams(0, 12, 0, 0))
-        dialog.setView(container)
-        dialog.show()
-        dialog.window?.setBackgroundDrawable(roundedSurface(popupGreen))
     }
 
     private fun createCircularBitmap(source: Bitmap, matrix: Matrix, viewWidth: Int, viewHeight: Int, cropSize: Int): Bitmap {
@@ -1294,10 +1179,6 @@ class MainActivity : Activity() {
                 saveLocalData()
                 loadLocalData()
                 showDashboard()
-                return
-            }
-            if (requestCode == 901) {
-                showCropPhotoDialog(data.data!!)
                 return
             }
             if (requestCode == 801) {
@@ -2402,7 +2283,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(32))
         }
-        val pageTitle = if (showArchivedOnly) "Archive / أرشيف" else "Dossiers / الملفات"
+        val pageTitle = if (showArchivedOnly) "Archive" else "Dossiers"
         content.addView(bilingualLabel(pageTitle, if (showArchivedOnly) "أرشيف" else "الملفات", 26, ink, true))
         val currentCasesColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val currentComplaintsColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -5184,7 +5065,13 @@ class MainActivity : Activity() {
             elevation = dp(2).toFloat()
             setOnClickListener { showEditComplaintDialog(complaint) }
         }, LinearLayout.LayoutParams(-1, dp(66)).apply { setMargins(dp(20), dp(18), dp(20), dp(8)) })
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(actionButton("Supprimer / حذف") { confirmDeleteComplaint(complaint) }, LinearLayout.LayoutParams(0, dp(54), 1f))
+            addView(actionButton("Rappel / تذكير") { showComplaintReminder(complaint) }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { setMargins(dp(8), 0, 0, 0) })
+        }, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(20), 0, dp(20), dp(8)) })
         val tabContainer = TabSwipeLayout(this)
+        val panel = FrameLayout(this)
         val tabNames = listOf("Infos" to "معلومات", "Mise A Jour" to "التحديثات", "Notes" to "ملاحظات")
         var selectedTab = selectedComplaintTab
         tabNames.forEachIndexed { index, name ->
@@ -5202,21 +5089,26 @@ class MainActivity : Activity() {
         tabContainer.setOnSwipeListener { target ->
             selectedTab = target
             selectedComplaintTab = target
-            refreshComplaintTabs(tabContainer, complaint, target)
+            refreshComplaintTabs(panel, complaint, target)
         }
-        root.addView(tabContainer)
-        val panel = FrameLayout(this)
+        root.addView(tabContainer, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(20), 0, dp(20), dp(8)) })
         root.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
         refreshComplaintTabs(panel, complaint, selectedTab)
-        root.addView(Button(this).apply {
-            text = "Archiver / غلق الشكوى"
-            textSize = 15f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = roundedSurface(bottomGreen)
-            elevation = dp(2).toFloat()
-            setOnClickListener { confirmArchiveComplaint(complaint) }
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(actionButton("Mettre à jour / تحديث") { showComplaintUpdateDialog(complaint) }, LinearLayout.LayoutParams(0, dp(58), 1f))
+            addView(actionButton("Archiver / غلق الشكوى") { confirmArchiveComplaint(complaint) }, LinearLayout.LayoutParams(0, dp(58), 1f).apply { setMargins(dp(8), 0, 0, 0) })
         }, LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(actionButton("Recherche loi / بحث القانون") { showComplaintLawSearch(complaint) }, LinearLayout.LayoutParams(0, dp(54), 1f))
+            addView(actionButton("Upload / رفع ملف") {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type = "*/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }, 803)
+            }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { setMargins(dp(8), 0, 0, 0) })
+        }, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(20), 0, dp(20), dp(20)) })
         setContentView(root)
     }
 
@@ -5231,7 +5123,7 @@ class MainActivity : Activity() {
                 content.addView(bilingualLabel("N. Plainte", "رقم الشكوى", 16, ink, true))
                 content.addView(label("${complaint.number}/${complaint.year.takeLast(2)}", 20, green, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
                 content.addView(bilingualLabel("Client", "الزبون", 16, ink, true))
-                content.addView(label(complaint.client, 18, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
+                content.addView(clientDetailsButton(complaint.client), marginParams(0, 4, 0, 12))
                 content.addView(bilingualLabel("Titre", "العنوان", 16, ink, true))
                 content.addView(label(complaint.title, 18, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
                 content.addView(bilingualLabel("Statut", "الحالة", 16, ink, true))
@@ -5257,6 +5149,59 @@ class MainActivity : Activity() {
             }
         }
         container.addView(ScrollView(this).apply { addView(content) })
+    }
+
+    private fun confirmDeleteComplaint(complaint: ComplaintRecord) {
+        AlertDialog.Builder(this)
+            .setTitle("Supprimer cette plainte ? / حذف هذه الشكوى؟")
+            .setNegativeButton("Annuler / إلغاء", null)
+            .setPositiveButton("Supprimer / حذف") { _, _ ->
+                complaintRecords.removeAll { it.number == complaint.number && it.year == complaint.year }
+                complaintUpdates.remove(complaintKey(complaint))
+                saveComplaints()
+                showPlaintesPage()
+            }.show()
+    }
+
+    private fun showComplaintReminder(complaint: ComplaintRecord) {
+        val date = TextView(this).apply { text = todayDisplay(); gravity = Gravity.CENTER; textSize = 17f; setTextColor(ink); setPadding(0, dp(12), 0, dp(12)) }
+        date.setOnClickListener {
+            val now = Calendar.getInstance()
+            DatePickerDialog(this, { _, year, month, day -> date.text = "%02d/%02d/%04d".format(day, month + 1, year) }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).show()
+        }
+        AlertDialog.Builder(this).setTitle("Rappel de plainte / تذكير الشكوى").setView(date)
+            .setNegativeButton("Annuler / إلغاء", null)
+            .setPositiveButton("Enregistrer / حفظ") { _, _ ->
+                activityReminders.add(ActivityReminder("Plainte: ${complaint.title}", date.text.toString()))
+                saveLocalData()
+                toast("Rappel enregistré / تم حفظ التذكير")
+            }.show()
+    }
+
+    private fun showComplaintUpdateDialog(complaint: ComplaintRecord) {
+        val reason = styleInput(EditText(this).apply { hint = "Mise à jour / التحديث"; minLines = 3; gravity = Gravity.TOP })
+        AlertDialog.Builder(this).setTitle("Mettre à jour / تحديث الشكوى").setView(reason)
+            .setNegativeButton("Annuler / إلغاء", null)
+            .setPositiveButton("Enregistrer / حفظ") { _, _ ->
+                complaintUpdates.getOrPut(complaintKey(complaint)) { mutableListOf() }.add(CaseUpdate(todayDisplay(), "Mise à jour", reason.text.toString().trim()))
+                saveComplaints()
+                showComplaintDetails(complaint)
+            }.show()
+    }
+
+    private fun showComplaintLawSearch(complaint: ComplaintRecord) {
+        localLawBot.indexAsync {
+            runOnUiThread {
+                val query = styleInput(EditText(this).apply { hint = "Article ou mots-clés / المادة أو كلمات البحث"; setText(complaint.title) })
+                AlertDialog.Builder(this).setTitle("Recherche loi / البحث في القانون").setView(query)
+                    .setNegativeButton("Annuler / إلغاء", null)
+                    .setPositiveButton("Rechercher / بحث") { _, _ ->
+                        val results = localLawBot.suggest("", query.text.toString()).take(8)
+                        val text = results.joinToString("\n\n") { it.text.lineSequence().firstOrNull().orEmpty() }
+                        AlertDialog.Builder(this).setTitle("Résultats / النتائج").setMessage(text.ifBlank { "Aucun résultat / لا توجد نتائج" }).setPositiveButton("Fermer / إغلاق", null).show()
+                    }.show()
+            }
+        }
     }
 
     private fun confirmArchiveComplaint(complaint: ComplaintRecord) {
@@ -5380,8 +5325,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(100), dp(96))
         }
         val profile = ImageView(this@MainActivity).apply {
-            val savedPhoto = account.getString("photo", "")
-            if (savedPhoto.isNullOrBlank()) setImageResource(R.drawable.profil_icon) else setImageURI(android.net.Uri.parse(savedPhoto))
+            setImageResource(profileLogoResource(account.getString("gender", "").orEmpty()))
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             contentDescription = "Profile person"
         }
