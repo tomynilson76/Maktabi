@@ -172,18 +172,19 @@ class MainActivity : Activity() {
     class SwipeFrameLayout(context: android.content.Context, attrs: android.util.AttributeSet? = null) : FrameLayout(context, attrs) {
         private var downX = 0f
         private var downY = 0f
-        private var swipeListener: (() -> Unit)? = null
+        private var trackingEdgeSwipe = false
+        private var drawerSwipeListener: ((Boolean) -> Unit)? = null
         private val edgeWidth = dp(30)
-        fun setOnSwipeListener(listener: () -> Unit) { swipeListener = listener }
+        var drawerOpen = false
+        fun setOnDrawerSwipeListener(listener: (Boolean) -> Unit) { drawerSwipeListener = listener }
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.x
                     downY = ev.y
-                    val edgeThreshold = width - edgeWidth
-                    if (downX < edgeThreshold) return false
+                    trackingEdgeSwipe = if (drawerOpen) downX > width - edgeWidth else downX < edgeWidth
                 }
-                MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(ev.x - downX) > dp(8)) return true
+                MotionEvent.ACTION_MOVE -> if (trackingEdgeSwipe && kotlin.math.abs(ev.x - downX) > dp(8) && kotlin.math.abs(ev.x - downX) > kotlin.math.abs(ev.y - downY)) return true
             }
             return false
         }
@@ -191,9 +192,9 @@ class MainActivity : Activity() {
             when (event.action) {
                 MotionEvent.ACTION_UP -> {
                     val deltaX = event.x - downX
-                    val deltaY = event.y - downY
-                    if (kotlin.math.abs(deltaX) > dp(80) && kotlin.math.abs(deltaX) > kotlin.math.abs(deltaY) * 1.5) {
-                        swipeListener?.invoke()
+                    if (trackingEdgeSwipe && kotlin.math.abs(deltaX) > dp(80)) {
+                        if (!drawerOpen && deltaX > 0) drawerSwipeListener?.invoke(true)
+                        if (drawerOpen && deltaX < 0) drawerSwipeListener?.invoke(false)
                         return true
                     }
                 }
@@ -208,6 +209,7 @@ class MainActivity : Activity() {
     private val complaintUpdates = mutableMapOf<String, MutableList<CaseUpdate>>()
     private var selectedComplaintTab = 0
     private var profileViewMode = true
+    private var closeActiveDrawer: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1373,9 +1375,10 @@ class MainActivity : Activity() {
         refreshCounts()
         currentPage = "dashboard"
         pageHistory.clear()
-        val root = FrameLayout(this).apply {
+        val root = SwipeFrameLayout(this).apply {
             setBackgroundColor(Color.WHITE)
         }
+        root.setOnDrawerSwipeListener { shouldOpen -> if (shouldOpen) showMenu(root) else closeActiveDrawer?.invoke() }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(paper)
@@ -1420,13 +1423,15 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(20), dp(18), dp(20), dp(14))
-        addView(ImageButton(this@MainActivity).apply {
-            contentDescription = "Retour / رجوع"
-            setImageResource(android.R.drawable.ic_media_previous)
-            setColorFilter(bottomGreen)
-            setBackgroundColor(Color.TRANSPARENT)
-            setOnClickListener { onBackPressed() }
-        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        if (currentPage != "dashboard") {
+            addView(ImageButton(this@MainActivity).apply {
+                contentDescription = "Retour / رجوع"
+                setImageResource(android.R.drawable.ic_media_previous)
+                setColorFilter(bottomGreen)
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener { onBackPressed() }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
         if (currentPage == "dashboard" || currentPage == "about") {
             val brand = TextView(this@MainActivity).apply {
                 text = "Maktabi V 1.0"
@@ -4209,7 +4214,8 @@ class MainActivity : Activity() {
     }
 
     private fun pageWithHeader(content: View): FrameLayout {
-        val root = FrameLayout(this)
+        val root = SwipeFrameLayout(this)
+        root.setOnDrawerSwipeListener { shouldOpen -> if (shouldOpen) showMenu(root) else closeActiveDrawer?.invoke() }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(paper)
@@ -4869,6 +4875,7 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu(root: FrameLayout) {
+        closeActiveDrawer?.invoke()
         val scrim = View(this).apply {
             setBackgroundColor(Color.argb(100, 0, 0, 0))
         }
@@ -4877,6 +4884,7 @@ class MainActivity : Activity() {
             setPadding(dp(22), dp(28), dp(18), dp(18))
             background = roundedSurface(popupGreen)
         }
+        lateinit var closeDrawer: () -> Unit
         val gender = account.getString("gender", "") ?: ""
         val genderRes = when (gender.lowercase()) {
             "femme", "female", "مرأة" -> R.drawable.profil_icon
@@ -4909,31 +4917,33 @@ class MainActivity : Activity() {
                 else -> ""
             }
             drawer.addView(drawerItem(item.first, item.second, currentPage == selectedPage) {
-                root.removeView(scrim)
-                root.removeView(drawer)
-                when (index) {
-                    0 -> showDashboard()
-                    1 -> openDossiersPage()
-                    2 -> showDossiersPage(true)
-                    3 -> showPlaintesPage()
-                    4 -> showUpdatesPage()
-                    5 -> showLawsPage()
-                    6 -> showSettingsDialog()
-                    7 -> showAboutDialog()
-                }
+                closeDrawer()
+                root.postDelayed({
+                    when (index) {
+                        0 -> showDashboard()
+                        1 -> openDossiersPage()
+                        2 -> showDossiersPage(true)
+                        3 -> showPlaintesPage()
+                        4 -> showUpdatesPage()
+                        5 -> showLawsPage()
+                        6 -> showSettingsDialog()
+                        7 -> showAboutDialog()
+                    }
+                }, 220)
             })
         }
         drawer.addView(drawerItem("Fermer Session", "خروج", false) {
-            root.removeView(scrim)
-            root.removeView(drawer)
-            useAuthAccount()
-            caseRecords.clear()
-            caseUpdates.clear()
-            caseReminders.clear()
-            complaintRecords.clear()
-            complaintUpdates.clear()
-            refreshCounts()
-            showWelcome()
+            closeDrawer()
+            root.postDelayed({
+                useAuthAccount()
+                caseRecords.clear()
+                caseUpdates.clear()
+                caseReminders.clear()
+                complaintRecords.clear()
+                complaintUpdates.clear()
+                refreshCounts()
+                showWelcome()
+            }, 220)
         })
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4949,10 +4959,18 @@ class MainActivity : Activity() {
         root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
         val drawerParams = FrameLayout.LayoutParams(dp(330), -1, Gravity.RIGHT)
         root.addView(drawer, drawerParams)
-        scrim.setOnClickListener {
-            root.removeView(scrim)
-            root.removeView(drawer)
+        closeDrawer = {
+            drawer.animate().translationX(dp(330).toFloat()).setDuration(220).start()
+            scrim.animate().alpha(0f).setDuration(180).withEndAction {
+                root.removeView(scrim)
+                root.removeView(drawer)
+                if (closeActiveDrawer === closeDrawer) closeActiveDrawer = null
+                (root as? SwipeFrameLayout)?.drawerOpen = false
+            }.start()
         }
+        closeActiveDrawer = closeDrawer
+        (root as? SwipeFrameLayout)?.drawerOpen = true
+        scrim.setOnClickListener { closeDrawer() }
         drawer.translationX = dp(330).toFloat()
         drawer.animate().translationX(0f).setDuration(220).start()
     }
