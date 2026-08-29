@@ -281,7 +281,7 @@ class MainActivity : Activity() {
         private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     }
 
-    private data class ComplaintRecord(val number: String, val year: String, val title: String, val client: String, val phone: String, val adverse: String, val status: String = "En cours", val date: String = "", val notes: String = "")
+    private data class ComplaintRecord(val number: String, val year: String, val title: String, val client: String, val phone: String, val adverse: String, val status: String = "En cours", val date: String = "", val notes: String = "", val jurisdiction: String = "", val type: String = "")
     private val complaintRecords = mutableListOf<ComplaintRecord>()
     private val complaintUpdates = mutableMapOf<String, MutableList<CaseUpdate>>()
     private var selectedComplaintTab = 0
@@ -902,8 +902,8 @@ class MainActivity : Activity() {
             val genderGroup = RadioGroup(this@MainActivity).apply {
                 orientation = RadioGroup.HORIZONTAL
                 gravity = Gravity.CENTER
-                addView(RadioButton(this@MainActivity).apply { text = "Homme / رجل"; isChecked = true })
-                addView(RadioButton(this@MainActivity).apply { text = "Femme / امرأة" })
+                addView(RadioButton(this@MainActivity).apply { id = View.generateViewId(); text = "Homme / رجل"; isChecked = true })
+                addView(RadioButton(this@MainActivity).apply { id = View.generateViewId(); text = "Femme / امرأة" })
             }
             listOf(first, last).forEach { addView(styleInput(it), marginParams(0, 10, 0, 0)) }
             addView(genderGroup, marginParams(0, 8, 0, 0))
@@ -1730,9 +1730,12 @@ class MainActivity : Activity() {
         var expanded = false
         arrow.setOnClickListener {
             expanded = !expanded
+            val arrowTargetRotation = if (expanded) 180f else 0f
+            val arrowTargetY = if (expanded) dp(4).toFloat() else 0f
+            arrow.animate().cancel()
             arrow.animate()
-                .rotation(if (expanded) 180f else 0f)
-                .translationY(if (expanded) dp(4).toFloat() else 0f)
+                .rotation(arrowTargetRotation)
+                .translationY(arrowTargetY)
                 .setDuration(360)
                 .setInterpolator(AccelerateDecelerateInterpolator())
                 .start()
@@ -1750,12 +1753,6 @@ class MainActivity : Activity() {
                         .start()
                 }
             } else {
-                arrow.animate()
-                    .rotation(0f)
-                    .translationY(0f)
-                    .setDuration(360)
-                    .setInterpolator(AccelerateDecelerateInterpolator())
-                    .start()
                 listOf(lowerButtons, expandButtons).forEachIndexed { index, row ->
                     row.animate()
                         .alpha(0f)
@@ -2020,9 +2017,11 @@ class MainActivity : Activity() {
         other.first.visibility = View.GONE
         val typeOptions = caseTypeChoices
         var selectedType = ""
-        val typeField = dropdownField("Type", "النوع", typeOptions) { position ->
-            selectedType = typeOptions[position]
-            other.first.visibility = if (position == 10) View.VISIBLE else View.GONE
+        lateinit var typeField: View
+        typeField = dropdownField("Type", "النوع", typeOptions) { position ->
+            val selectedValue = (typeField as LinearLayout).getChildAt(1) as AutoCompleteTextView
+            selectedType = selectedValue.text.toString()
+            other.first.visibility = if (position == typeOptions.lastIndex) View.VISIBLE else View.GONE
         }
         form.addView(typeField, marginParams(0, 14, 0, 0))
         form.addView(other.first, marginParams(0, 10, 0, 0))
@@ -2175,8 +2174,23 @@ class MainActivity : Activity() {
             setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0)
             setOnClickListener { showDropDown() }
             setOnItemClickListener { _, _, position, _ ->
-                setText(options[position], false)
-                onSelected(position)
+                val selected = options[position]
+                if (selected.contains("Autre", true) || selected.contains("غير ذلك")) {
+                    val custom = EditText(this@MainActivity).apply { hint = "Valeur personnalisée / قيمة مخصصة" }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Autre / غير ذلك")
+                        .setView(custom)
+                        .setNegativeButton("Annuler / إلغاء", null)
+                        .setPositiveButton("Valider / تأكيد") { _, _ ->
+                            if (custom.text.isNotBlank()) {
+                                setText(custom.text.toString().trim(), false)
+                                onSelected(position)
+                            }
+                        }.show()
+                } else {
+                    setText(selected, false)
+                    onSelected(position)
+                }
             }
         }
         field.addView(dropdown, marginParams(0, 5, 0, 0))
@@ -2397,7 +2411,7 @@ class MainActivity : Activity() {
             content.addView(archivedComplaintsColumn)
             renderComplaintColumn(archivedComplaintsColumn, true, "")
         } else {
-            content.addView(bilingualLabel("Dossiers Archivés / مغلقة", "ملفات مغلقة", 19, muted, true), marginParams(0, 26, 0, 10))
+            content.addView(bilingualLabel("Dossiers Archivés", "ملفات مغلقة", 19, muted, true), marginParams(0, 26, 0, 10))
             content.addView(archivedCasesColumn)
             renderCaseColumn(archivedCasesColumn, true, "")
             content.addView(bilingualLabel("Plaintes Archivées", "أرشيف الشكاوى", 19, muted, true), marginParams(0, 26, 0, 10))
@@ -5331,6 +5345,7 @@ class MainActivity : Activity() {
         complaintRecords.forEach { c ->
             array.put(JSONObject().apply {
                 put("number", c.number); put("year", c.year); put("title", c.title); put("client", c.client); put("phone", c.phone); put("adverse", c.adverse); put("status", c.status); put("date", c.date); put("notes", c.notes)
+                put("jurisdiction", c.jurisdiction); put("type", c.type)
             })
         }
         val updates = JSONObject()
@@ -5350,7 +5365,7 @@ class MainActivity : Activity() {
             val array = JSONArray(saved)
             for (index in 0 until array.length()) {
                 val item = array.getJSONObject(index)
-                complaintRecords.add(ComplaintRecord(item.optString("number"), item.optString("year"), item.optString("title"), item.optString("client"), item.optString("phone"), item.optString("adverse"), item.optString("status", "En cours"), item.optString("date"), item.optString("notes")))
+                complaintRecords.add(ComplaintRecord(item.optString("number"), item.optString("year"), item.optString("title"), item.optString("client"), item.optString("phone"), item.optString("adverse"), item.optString("status", "En cours"), item.optString("date"), item.optString("notes"), item.optString("jurisdiction"), item.optString("type")))
             }
         }
         val updates = account.getString("complaintUpdates", "")
@@ -5371,7 +5386,12 @@ class MainActivity : Activity() {
         val yearInput = EditText(this).apply { hint = "Année / السنة"; inputType = InputType.TYPE_CLASS_NUMBER }
         val titleInput = styleInput(EditText(this).apply { hint = "Titre / العنوان" })
         val clientInput = styleInput(EditText(this).apply { hint = "Client / الزبون" })
+        val clientPhoneInput = styleInput(EditText(this).apply { hint = "Téléphone / الهاتف"; inputType = InputType.TYPE_CLASS_PHONE })
         val adverseInput = styleInput(EditText(this).apply { hint = "Adverse / الخصم" })
+        val articleInput = styleInput(EditText(this).apply { hint = "Article de loi / نص المادة"; minLines = 2 })
+        val jurisdictionInput = AutoCompleteTextView(this).apply { hint = "Juridiction / الجهة"; gravity = Gravity.CENTER; setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, jurisdictionChoices)); threshold = 0; inputType = InputType.TYPE_NULL; isFocusable = false; setOnClickListener { showDropDown() } }
+        val authorityChoices = listOf("Procureur de la République    وكيل الجمهورية", "Juge d'instruction    قاضي التحقيق", "Procureur général    النائب العام")
+        val typeInput = AutoCompleteTextView(this).apply { hint = "Type / النوع"; gravity = Gravity.CENTER; setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, authorityChoices)); threshold = 0; inputType = InputType.TYPE_NULL; isFocusable = false; setOnClickListener { showDropDown() } }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
@@ -5382,7 +5402,11 @@ class MainActivity : Activity() {
             })
             addView(titleInput, marginParams(0, 8, 0, 0))
             addView(clientInput, marginParams(0, 8, 0, 0))
+            addView(clientPhoneInput, marginParams(0, 8, 0, 0))
             addView(adverseInput, marginParams(0, 8, 0, 0))
+            addView(articleInput, marginParams(0, 8, 0, 0))
+            addView(jurisdictionInput, marginParams(0, 8, 0, 0))
+            addView(typeInput, marginParams(0, 8, 0, 0))
         }
         AlertDialog.Builder(this).setTitle("Nouvelle plainte / شكوى جديدة").setView(form)
             .setNegativeButton("Annuler / إلغاء", null)
@@ -5394,7 +5418,7 @@ class MainActivity : Activity() {
                     return@setPositiveButton
                 }
                 val today = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date())
-                complaintRecords.add(ComplaintRecord(number, year, titleInput.text.toString().trim(), clientInput.text.toString().trim(), "", adverseInput.text.toString().trim(), "En cours", today))
+                complaintRecords.add(ComplaintRecord(number, year, titleInput.text.toString().trim(), clientInput.text.toString().trim(), clientPhoneInput.text.toString().trim(), adverseInput.text.toString().trim(), "En cours", today, articleInput.text.toString().trim(), jurisdictionInput.text.toString(), typeInput.text.toString()))
                 saveComplaints()
                 showPlaintesPage()
             }.show()
