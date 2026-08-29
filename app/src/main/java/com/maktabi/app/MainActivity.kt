@@ -638,7 +638,7 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.CENTER
             setPadding(dp(28), dp(20), dp(28), dp(20))
             setBackgroundColor(paper)
         }
