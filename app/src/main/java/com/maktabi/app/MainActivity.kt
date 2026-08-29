@@ -647,6 +647,7 @@ class MainActivity : Activity() {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
         }
         content.addView(logo, LinearLayout.LayoutParams(dp(150), dp(100)))
+        lateinit var welcomeForm: LinearLayout
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -681,7 +682,7 @@ class MainActivity : Activity() {
                             loadLocalData()
                             showTransientMessage("Connexion réussie", "تم تسجيل الدخول بنجاح")
                             requestAppPermissions()
-                            email.postDelayed({ showDashboard() }, 900)
+                            animateWelcomeExit(root, logo, welcomeForm)
                         }
                     }
                 }
@@ -696,6 +697,7 @@ class MainActivity : Activity() {
                 setOnClickListener { showRegistration() }
             }, marginParams(0, 10, 0, 0))
         }
+        welcomeForm = form
         content.addView(form, LinearLayout.LayoutParams(-1, -2).apply {
             gravity = Gravity.CENTER
             topMargin = dp(8)
@@ -703,6 +705,31 @@ class MainActivity : Activity() {
         root.addView(content, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         animateWelcomeEntry(logo, form)
+    }
+
+    private fun animateWelcomeExit(root: FrameLayout, logo: View, form: LinearLayout) {
+        val logoTravel = (form.height / 2f + dp(20)).coerceAtLeast(dp(80).toFloat())
+        form.animate()
+            .alpha(0f)
+            .translationY(dp(18).toFloat())
+            .setDuration(260)
+            .setInterpolator(AccelerateDecelerateInterpolator())
+            .start()
+        logo.animate()
+            .scaleX(1.35f)
+            .scaleY(1.35f)
+            .translationY(logoTravel)
+            .setStartDelay(120)
+            .setDuration(560)
+            .setInterpolator(OvershootInterpolator(1.05f))
+            .withEndAction {
+                root.animate()
+                    .alpha(0f)
+                    .setDuration(180)
+                    .withEndAction { showDashboard() }
+                    .start()
+            }
+            .start()
     }
 
     private fun animateWelcomeEntry(logo: View, form: LinearLayout) {
