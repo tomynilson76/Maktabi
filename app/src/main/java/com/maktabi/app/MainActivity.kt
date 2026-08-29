@@ -86,6 +86,9 @@ class MainActivity : Activity() {
     private val popupGreen = Color.rgb(174, 195, 176)
     private val bottomGreen = Color.rgb(52, 86, 53)
     private val inputGreen = Color.rgb(227, 239, 211)
+
+    private fun profileLogoResource(gender: String): Int =
+        if (gender.lowercase() in listOf("femme", "female", "مرأة")) R.drawable.femalelogo else R.drawable.manlogo
     private var currentCases = 0
     private var archivedCases = 0
     private var hearingCount = 0
@@ -821,7 +824,14 @@ class MainActivity : Activity() {
             val email = EditText(this@MainActivity).apply { hint = "Email / بريد إلكتروني" }
             val password = EditText(this@MainActivity).apply { hint = "Mot de passe / كلمة المرور"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
             val confirm = EditText(this@MainActivity).apply { hint = "Confirmer le mot de passe / تأكيد كلمة المرور"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+            val genderGroup = RadioGroup(this@MainActivity).apply {
+                orientation = RadioGroup.HORIZONTAL
+                gravity = Gravity.CENTER
+                addView(RadioButton(this@MainActivity).apply { text = "Homme / رجل"; isChecked = true })
+                addView(RadioButton(this@MainActivity).apply { text = "Femme / امرأة" })
+            }
             listOf(first, last, email, password, confirm).forEach { addView(styleInput(it), marginParams(0, 10, 0, 0)) }
+            addView(genderGroup, marginParams(0, 8, 0, 0))
             addView(Button(this@MainActivity).apply {
                 text = "S'inscrire / تسجيل"
                 setTextColor(Color.WHITE)
@@ -835,7 +845,8 @@ class MainActivity : Activity() {
                             val registeredEmail = email.text.toString().trim()
                             authAccount.edit().putString("email", registeredEmail).putString("password", password.text.toString()).apply()
                             useUserAccount(registeredEmail)
-                            account.edit().putString("first", first.text.toString()).putString("last", last.text.toString()).putString("email", registeredEmail).putString("password", password.text.toString()).apply()
+                            val selectedGender = if ((genderGroup.getChildAt(1) as RadioButton).isChecked) "Femme" else "Homme"
+                            account.edit().putString("first", first.text.toString()).putString("last", last.text.toString()).putString("email", registeredEmail).putString("password", password.text.toString()).putString("gender", selectedGender).apply()
                             showTransientMessage("Inscription réussie", "تم التسجيل بنجاح")
                             first.postDelayed({ useAuthAccount(); showWelcome() }, 900)
                         }
@@ -891,21 +902,18 @@ class MainActivity : Activity() {
         fun profileRow(french: String, arabic: String, value: String): View = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(label(french, 14, muted, false), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(label(value, 16, ink, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1.2f))
-            addView(label(arabic, 14, muted, false).apply { gravity = Gravity.RIGHT; textDirection = View.TEXT_DIRECTION_RTL }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label(french, 16, muted, false), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label(value, 19, ink, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1.2f))
+            addView(label(arabic, 16, muted, false).apply { gravity = Gravity.RIGHT; textDirection = View.TEXT_DIRECTION_RTL }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         if (profileViewMode) {
-            val genderRes = when (gender.lowercase()) {
-                "femme", "female", "مرأة" -> R.drawable.profil_icon
-                else -> R.drawable.profil_icon
-            }
+            val genderRes = profileLogoResource(gender)
             val content = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(24), dp(20), dp(24), dp(30))
-                addView(ImageView(this@MainActivity).apply { setImageResource(genderRes); scaleType = ImageView.ScaleType.CENTER_INSIDE }, LinearLayout.LayoutParams(dp(50), dp(50)))
-                addView(label("$first $last", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
+                addView(ImageView(this@MainActivity).apply { setImageResource(genderRes); scaleType = ImageView.ScaleType.CENTER_INSIDE }, LinearLayout.LayoutParams(dp(90), dp(90)))
+                addView(label("$first $last", 24, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 8))
                 addView(profileRow("Genre", "الجنس", gender.ifBlank { "Non spécifié" }), marginParams(0, 4, 0, 4))
                 addView(profileRow("Email", "البريد الإلكتروني", email), marginParams(0, 4, 0, 4))
                 addView(profileRow("Téléphone", "الهاتف", phone), marginParams(0, 4, 0, 20))
@@ -913,14 +921,10 @@ class MainActivity : Activity() {
                 addView(profileRow("Dossiers en cours", "ملفات جارية", activeCases.toString()), marginParams(0, 2, 0, 0))
                 addView(profileRow("Plaintes en cours", "شكاوى جارية", activeComplaints.toString()), marginParams(0, 2, 0, 0))
                 addView(profileRow("Fermés", "أرشيف", closedCases.toString()), marginParams(0, 2, 0, 0))
-                addView(bilingualLabel("Impôts", "الضرائب", 15, ink, true), marginParams(0, 18, 0, 4))
-                addView(profileRow("Impôts", "الضرائب", impots.ifBlank { "0" }))
-                addView(bilingualLabel("CASNOS", "كاسنوس", 15, ink, true), marginParams(0, 12, 0, 4))
-                addView(profileRow("CASNOS", "كاسنوس", casnos.ifBlank { "0" }))
-                addView(bilingualLabel("Cotisation", "الاشتراكات", 15, ink, true), marginParams(0, 12, 0, 4))
-                addView(profileRow("Cotisation", "الاشتراكات", subscriptions.ifBlank { "0" }))
-                addView(bilingualLabel("Loyer", "الكراء", 15, ink, true), marginParams(0, 12, 0, 4))
-                addView(profileRow("Loyer", "الكراء", rent.ifBlank { "0" }))
+                addView(profileRow("Impôts", "الضرائب", impots.ifBlank { "0" }), marginParams(0, 18, 0, 0))
+                addView(profileRow("CASNOS", "كاسنوس", casnos.ifBlank { "0" }), marginParams(0, 12, 0, 0))
+                addView(profileRow("Cotisation", "الاشتراكات", subscriptions.ifBlank { "0" }), marginParams(0, 12, 0, 0))
+                addView(profileRow("Loyer", "الكراء", rent.ifBlank { "0" }), marginParams(0, 12, 0, 0))
                 addView(Button(this@MainActivity).apply {
                     text = "Modifier / تعديل"
                     setTextColor(Color.WHITE)
@@ -954,7 +958,7 @@ class MainActivity : Activity() {
                 setPadding(dp(24), dp(20), dp(24), dp(30))
                 addView(ImageView(this@MainActivity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(80), dp(80))
-                    if (savedPhoto.isNullOrBlank()) setImageResource(R.drawable.profil_icon) else setImageURI(android.net.Uri.parse(savedPhoto))
+                    if (savedPhoto.isNullOrBlank()) setImageResource(profileLogoResource(gender)) else setImageURI(android.net.Uri.parse(savedPhoto))
                     scaleType = ImageView.ScaleType.CENTER_INSIDE
                     setOnClickListener { showProfilePhotoOptions() }
                 }, marginParams(0, 0, 0, 12))
@@ -1423,6 +1427,8 @@ class MainActivity : Activity() {
         content.addView(hearingSquares())
         content.addView(sectionTitle("Recours", "الطعون"), marginParams(0, 26, 0, 10))
         content.addView(recoursSection())
+        content.addView(sectionTitle("Plaintes", "الشكاوى"), marginParams(0, 26, 0, 10))
+        content.addView(homePlaintesSection())
         content.addView(sectionTitle("Activités", "عمليات"), marginParams(0, 26, 0, 10))
         content.addView(actionButton("Rappel / تذكير") { showActivityRemindersPage() }, marginParams(0, 0, 0, 10))
         content.addView(actionButton("Demandes / طلبات") { showDemandesPage() }, marginParams(0, 0, 0, 10))
@@ -1537,22 +1543,49 @@ class MainActivity : Activity() {
     }
 
     private fun recoursSection(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+        orientation = LinearLayout.HORIZONTAL
         val records = recoursRecords()
         if (records.isEmpty()) {
-            addView(statCard("", "Aucun recours actuellement", "لا يوجد طعون حاليا", muted), LinearLayout.LayoutParams(-1, dp(150)))
+            addView(statCard("", "Aucun recours actuellement", "لا يوجد طعون حاليا", muted), LinearLayout.LayoutParams(0, dp(360), 1f))
         } else {
-            records.forEach { record ->
-                addView(LinearLayout(this@MainActivity).apply {
+            val cards = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            records.forEachIndexed { index, record ->
+                cards.addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                     background = roundedSurface(Color.WHITE)
                     elevation = dp(2).toFloat()
                     addView(hearingSquareContent(record))
                     addView(recoursCountdown(record), marginParams(0, 10, 0, 0))
                     setOnClickListener { openCaseDetails(record) }
-                }, marginParams(0, 0, 0, 10))
+                }, LinearLayout.LayoutParams(dp(230), dp(360)).apply { setMargins(if (index == 0) 0 else dp(10), 0, 0, 0) })
             }
+            addView(HorizontalScrollView(this@MainActivity).apply { isHorizontalScrollBarEnabled = false; addView(cards) }, LinearLayout.LayoutParams(-1, dp(360)))
+        }
+    }
+
+    private fun homePlaintesSection(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        val records = complaintRecords.filter { it.status == "En cours" }
+        if (records.isEmpty()) {
+            addView(statCard("0", "Aucune plainte", "لا توجد شكاوى", muted), LinearLayout.LayoutParams(0, dp(150), 1f))
+        } else {
+            val cards = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            records.forEachIndexed { index, complaint ->
+                cards.addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(14), dp(18), dp(14), dp(18))
+                    background = roundedSurface(Color.WHITE)
+                    elevation = dp(2).toFloat()
+                    addView(label(complaint.title.ifBlank { "Plainte ${complaint.number}" }, 19, ink, true).apply { gravity = Gravity.CENTER })
+                    addView(label(complaint.client, 17, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 12, 0, 0))
+                    addView(label(complaint.status, 16, green, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
+                    setOnClickListener { openComplaintDetails(complaint) }
+                }, LinearLayout.LayoutParams(dp(230), dp(150)).apply { setMargins(if (index == 0) 0 else dp(10), 0, 0, 0) })
+            }
+            addView(HorizontalScrollView(this@MainActivity).apply { isHorizontalScrollBarEnabled = false; addView(cards) }, LinearLayout.LayoutParams(-1, dp(150)))
         }
     }
 
@@ -4934,10 +4967,7 @@ class MainActivity : Activity() {
         }
         lateinit var closeDrawer: () -> Unit
         val gender = account.getString("gender", "") ?: ""
-        val genderRes = when (gender.lowercase()) {
-            "femme", "female", "مرأة" -> R.drawable.profil_icon
-            else -> R.drawable.profil_icon
-        }
+        val genderRes = profileLogoResource(gender)
         val firstName = account.getString("first", "").orEmpty().trim()
         val lastName = account.getString("last", "").orEmpty().trim()
         val email = account.getString("email", "").orEmpty().trim()
