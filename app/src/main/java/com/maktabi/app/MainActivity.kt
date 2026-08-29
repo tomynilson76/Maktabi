@@ -20,6 +20,17 @@ import android.widget.AutoCompleteTextView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.RadioGroup
+import android.view.ViewGroup
+import android.widget.RadioButton
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -114,6 +125,7 @@ class MainActivity : Activity() {
     private var currentPage = "dashboard"
     private val pageHistory = mutableListOf<String>()
     private var selectedRecord: CaseRecord? = null
+    private var selectedComplaint: ComplaintRecord? = null
     private var selectedCaseTab = 0
     private var pendingAttachment: CaseAttachment? = null
     private var pendingCallNumber: String? = null
@@ -124,6 +136,77 @@ class MainActivity : Activity() {
     private val algeriaWilayas = listOf(
         "01 Adrar    أدرار", "02 Chlef    الشلف", "03 Laghouat    الأغواط", "04 Oum El Bouaghi    أم البواقي", "05 Batna    باتنة", "06 Béjaïa    بجاية", "07 Biskra    بسكرة", "08 Béchar    بشار", "09 Blida    البليدة", "10 Bouira    البويرة", "11 Tamanrasset    تمنراست", "12 Tébessa    تبسة", "13 Tlemcen    تلمسان", "14 Tiaret    تيارت", "15 Tizi Ouzou    تيزي وزو", "16 Alger    الجزائر", "17 Djelfa    الجلفة", "18 Jijel    جيجل", "19 Sétif    سطيف", "20 Saïda    سعيدة", "21 Skikda    سكيكدة", "22 Sidi Bel Abbès    سيدي بلعباس", "23 Annaba    عنابة", "24 Guelma    قالمة", "25 Constantine    قسنطينة", "26 Médéa    المدية", "27 Mostaganem    مستغانم", "28 M'Sila    المسيلة", "29 Mascara    معسكر", "30 Ouargla    ورقلة", "31 Oran    وهران", "32 El Bayadh    البيض", "33 Illizi    إيليزي", "34 Bordj Bou Arréridj    برج بوعريريج", "35 Boumerdès    بومرداس", "36 El Tarf    الطارف", "37 Tindouf    تندوف", "38 Tissemsilt    تيسمسilt", "39 El Oued    الوادي", "40 Khenchela    خنشلة", "41 Souk Ahras    سوق أهراس", "42 Tipaza    تيبازة", "43 Mila    ميلة", "44 Aïn Defla    عين الدفلى", "45 Naâma    النعامة", "46 Aïn Témouchent    عين تموشنت", "47 Ghardaïa    غرداية", "48 Relizane    غليزان", "49 Timimoun    تيميمون", "50 Bordj Badji Mokhtar    برج باجي مختار", "51 Ouled Djellal    أولاد جلال", "52 Béni Abbès    بني عباس", "53 In Salah    عين صالح", "54 In Guezzam    عين قزام", "55 Touggourt    تقرت", "56 Djanet    جانت", "57 El Meghaier    المغير", "58 El Meniaa    المنيعة"
     )
+
+    class TabSwipeLayout(context: android.content.Context, attrs: android.util.AttributeSet? = null) : LinearLayout(context, attrs) {
+        private var downX = 0f
+        private var swipeListener: ((Int) -> Unit)? = null
+        var selectedIndex = 0
+        private val tabCount get() = childCount
+        fun setOnSwipeListener(listener: (Int) -> Unit) { swipeListener = listener }
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> downX = ev.x
+                MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(ev.x - downX) > dp(8)) return true
+            }
+            return false
+        }
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_UP -> {
+                    val delta = event.x - downX
+                    if (kotlin.math.abs(delta) > dp(50)) {
+                        val next = if (delta < 0) 1 else -1
+                        val target = (selectedIndex + next + tabCount) % tabCount
+                        selectedIndex = target
+                        swipeListener?.invoke(target)
+                        return true
+                    }
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+        private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    }
+
+    class SwipeFrameLayout(context: android.content.Context, attrs: android.util.AttributeSet? = null) : FrameLayout(context, attrs) {
+        private var downX = 0f
+        private var downY = 0f
+        private var swipeListener: (() -> Unit)? = null
+        private val edgeWidth = dp(30)
+        fun setOnSwipeListener(listener: () -> Unit) { swipeListener = listener }
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    val edgeThreshold = width - edgeWidth
+                    if (downX < edgeThreshold) return false
+                }
+                MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(ev.x - downX) > dp(8)) return true
+            }
+            return false
+        }
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_UP -> {
+                    val deltaX = event.x - downX
+                    val deltaY = event.y - downY
+                    if (kotlin.math.abs(deltaX) > dp(80) && kotlin.math.abs(deltaX) > kotlin.math.abs(deltaY) * 1.5) {
+                        swipeListener?.invoke()
+                        return true
+                    }
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+        private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    }
+
+    private data class ComplaintRecord(val number: String, val year: String, val title: String, val client: String, val phone: String, val adverse: String, val status: String = "En cours", val date: String = "", val notes: String = "")
+    private val complaintRecords = mutableListOf<ComplaintRecord>()
+    private val complaintUpdates = mutableMapOf<String, MutableList<CaseUpdate>>()
+    private var selectedComplaintTab = 0
+    private var profileViewMode = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -355,6 +438,7 @@ class MainActivity : Activity() {
             }
             criminalScheduleWeeks.add(week)
         }
+        loadComplaints()
         refreshCounts()
         scheduleRecoursNotification()
     }
@@ -476,6 +560,7 @@ class MainActivity : Activity() {
             })
         }
         account.edit().putString("workSchedule", savedSchedule.toString()).putString("tribunalSchedule", savedTribunalSchedule.toString()).putString("criminalScheduleWeeks", savedCriminalSchedule.toString()).putString("criminalCycleStartDate", criminalCycleStartDate).putString("criminalCycleEndDate", criminalCycleEndDate).apply()
+        saveComplaints()
         refreshCounts()
     }
 
@@ -520,6 +605,10 @@ class MainActivity : Activity() {
             "demandes" -> showDemandesPage(false)
             "takdimati" -> showTakdimatiPage(false)
             "case" -> selectedRecord?.let { showCaseDetails(it) } ?: showDashboard()
+            "complaint" -> selectedComplaint?.let { showComplaintDetails(it) } ?: showDashboard()
+            "plaintes" -> showPlaintesPage()
+            "profile" -> showEditProfile()
+            "about" -> showAboutDialog()
             else -> showDashboard()
         }
     }
@@ -550,10 +639,14 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(20), dp(28), dp(90))
+            setPadding(dp(28), dp(20), dp(28), dp(20))
             setBackgroundColor(paper)
-            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.maktabi_logo); scaleType = ImageView.ScaleType.CENTER_INSIDE }, LinearLayout.LayoutParams(dp(150), dp(100)))
         }
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.maktabi_logo)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+        }
+        content.addView(logo, LinearLayout.LayoutParams(dp(150), dp(100)))
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -601,10 +694,42 @@ class MainActivity : Activity() {
                 setOnClickListener { showRegistration() }
             }, marginParams(0, 10, 0, 0))
         }
-        content.addView(form, LinearLayout.LayoutParams(-1, 0, 1f).apply { gravity = Gravity.CENTER })
+        content.addView(form, LinearLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.CENTER
+            topMargin = dp(8)
+        })
         root.addView(content, FrameLayout.LayoutParams(-1, -1))
-        root.addView(label("Mekki Mohamed  ·  Version 1.0", 13, muted, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, dp(50), Gravity.BOTTOM))
         setContentView(root)
+        animateWelcomeEntry(logo, form)
+    }
+
+    private fun animateWelcomeEntry(logo: View, form: LinearLayout) {
+        logo.alpha = 0f
+        logo.scaleX = 0.92f
+        logo.scaleY = 0.92f
+        logo.translationY = dp(18).toFloat()
+        logo.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .setStartDelay(80)
+            .setDuration(520)
+            .setInterpolator(OvershootInterpolator(1.1f))
+            .start()
+
+        for (index in 0 until form.childCount) {
+            val child = form.getChildAt(index)
+            child.alpha = 0f
+            child.translationY = dp(14).toFloat()
+            child.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(180L + index * 55L)
+                .setDuration(420)
+                .setInterpolator(AccelerateDecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun centeredInfo(frenchLabel: String, arabicLabel: String, value: String, onValueClick: (() -> Unit)? = null): View = LinearLayout(this).apply {
@@ -628,8 +753,8 @@ class MainActivity : Activity() {
         setOnClickListener { showClientDetails(client) }
     }
     private fun showRegistration() {
+        if (currentPage != "register") pageHistory.add(currentPage)
         currentPage = "register"
-        pageHistory.clear()
         val root = FrameLayout(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -667,7 +792,6 @@ class MainActivity : Activity() {
             }, marginParams(0, 18, 0, 0))
         }
         root.addView(content, FrameLayout.LayoutParams(-1, -1))
-        root.addView(label("Mekki Mohamed  ·  Version 1.0", 13, muted, true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, dp(50), Gravity.BOTTOM))
         setContentView(root)
     }
 
@@ -693,54 +817,288 @@ class MainActivity : Activity() {
     }
 
     private fun showEditProfile() {
+        if (profileViewMode && currentPage != "profile") pageHistory.add(currentPage)
         currentPage = "profile"
-        pageHistory.clear()
-        pageHistory.add("dashboard")
-        val first = EditText(this).apply { hint = "Prénom / الاسم"; setText(account.getString("first", "")) }
-        val last = EditText(this).apply { hint = "Nom / اللقب"; setText(account.getString("last", "")) }
-        val email = EditText(this).apply { hint = "Email / بريد إلكتروني"; setText(account.getString("email", "")) }
-        val phone = EditText(this).apply { hint = "Tel / هاتف"; setText(account.getString("phone", "")); inputType = InputType.TYPE_CLASS_PHONE }
-        val password = EditText(this).apply { hint = "Mot de passe / كلمة المرور"; setText(account.getString("password", "")); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
-        val confirm = EditText(this).apply { hint = "Confirmer le mot de passe / تأكيد كلمة المرور"; setText(account.getString("password", "")); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
-        val photo = ImageView(this).apply {
-            val savedPhoto = account.getString("photo", "")
-            if (savedPhoto.isNullOrBlank()) setImageResource(R.drawable.profil_icon) else setImageURI(android.net.Uri.parse(savedPhoto))
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setOnClickListener { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 901) }
-        }
-        val impotsInput = EditText(this).apply { hint = "Montant / المبلغ"; setText(account.getString("impots", "")) }
-        val casnosInput = EditText(this).apply { hint = "Montant / المبلغ"; setText(account.getString("casnos", "")) }
-        val subscriptionsInput = EditText(this).apply { hint = "Montant / المبلغ"; setText(account.getString("subscriptions", "")) }
-        val rentInput = EditText(this).apply { hint = "Montant / المبلغ"; setText(account.getString("rent", "")) }
-        val content = LinearLayout(this).apply {
+        val first = account.getString("first", "") ?: ""
+        val last = account.getString("last", "") ?: ""
+        val email = account.getString("email", "") ?: ""
+        val phone = account.getString("phone", "") ?: ""
+        val gender = account.getString("gender", "") ?: ""
+        val impots = account.getString("impots", "") ?: ""
+        val casnos = account.getString("casnos", "") ?: ""
+        val subscriptions = account.getString("subscriptions", "") ?: ""
+        val rent = account.getString("rent", "") ?: ""
+        val savedPhoto = account.getString("photo", "")
+        val activeCases = caseRecords.count { !it.disposed }
+        val activeComplaints = complaintRecords.count { it.status == "En cours" }
+        val closedCases = caseRecords.count { it.disposed }
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(20), dp(24), dp(30))
-            addView(photo, LinearLayout.LayoutParams(dp(110), dp(110)))
-            addView(label("Modifier le profil / تعديل الملف الشخصي", 21, ink, true), marginParams(0, 10, 0, 8))
-            listOf(first, last, email, phone, password, confirm).forEach { addView(styleInput(it), marginParams(0, 8, 0, 0)) }
-            addView(bilingualLabel("Cas gérés", "الملفات المدارة", 15, ink, true), marginParams(0, 22, 0, 4))
-            addView(bilingualLabel(caseRecords.size.toString(), "${caseRecords.size}", 25, green, true))
-            addView(bilingualLabel("En cours: ${caseRecords.count { !it.disposed }}", "جارية: ${caseRecords.count { !it.disposed }}", 14, muted, false), marginParams(0, 4, 0, 0))
-            addView(bilingualLabel("Fermés: ${caseRecords.count { it.disposed }}", "مغلقة: ${caseRecords.count { it.disposed }}", 14, muted, false), marginParams(0, 3, 0, 0))
-            addView(bilingualLabel("Impôts", "الضرائب", 15, ink, true), marginParams(0, 22, 0, 4))
-            addView(styleInput(impotsInput), marginParams(0, 4, 0, 0))
-            addView(bilingualLabel("CASNOS", "كاسنوس", 15, ink, true), marginParams(0, 12, 0, 4))
-            addView(styleInput(casnosInput), marginParams(0, 4, 0, 0))
-            addView(bilingualLabel("Abonnements", "الاشتراكات", 15, ink, true), marginParams(0, 12, 0, 4))
-            addView(styleInput(subscriptionsInput), marginParams(0, 4, 0, 0))
-            addView(bilingualLabel("Loyer", "الكراء", 15, ink, true), marginParams(0, 12, 0, 4))
-            addView(styleInput(rentInput), marginParams(0, 4, 0, 0))
-            addView(Button(this@MainActivity).apply { text = "Enregistrer / حفظ"; setTextColor(Color.WHITE); background = roundedSurface(bottomGreen); elevation = dp(2).toFloat(); setOnClickListener {
-                if (!validEmail(email.text.toString().trim())) showTransientMessage("Email incorrect", "البريد الإلكتروني خاطئ")
-                else if (password.text.toString() != confirm.text.toString()) showTransientMessage("Mots de passe incorrects", "كلمتا المرور غير متطابقتين")
-                else {
-                    account.edit().putString("first", first.text.toString()).putString("last", last.text.toString()).putString("email", email.text.toString().trim()).putString("phone", phone.text.toString()).putString("password", password.text.toString()).putString("impots", impotsInput.text.toString()).putString("casnos", casnosInput.text.toString()).putString("subscriptions", subscriptionsInput.text.toString()).putString("rent", rentInput.text.toString()).apply()
-                    showDashboard()
-                }
-            } }, marginParams(0, 24, 0, 0))
+            setBackgroundColor(paper)
         }
-        setContentView(pageWithHeader(ScrollView(this).apply { addView(content) }))
+        if (profileViewMode) {
+            val photoView = ImageView(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(120), dp(120))
+                if (savedPhoto.isNullOrBlank()) setImageResource(R.drawable.profil_icon) else setImageURI(android.net.Uri.parse(savedPhoto))
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setOnClickListener { showProfilePhotoOptions() }
+            }
+            val genderRes = when (gender.lowercase()) {
+                "femme", "female", "مرأة" -> R.drawable.profil_icon
+                else -> R.drawable.profil_icon
+            }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(24), dp(20), dp(24), dp(30))
+                addView(ImageView(this@MainActivity).apply { setImageResource(genderRes); scaleType = ImageView.ScaleType.CENTER_INSIDE }, LinearLayout.LayoutParams(dp(50), dp(50)))
+                addView(photoView, marginParams(0, 10, 0, 16))
+                addView(label("$first $last", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
+                addView(label(gender.ifBlank { "Non spécifié / غير محدد" }, 16, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
+                addView(label(email, 15, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
+                addView(label(phone, 15, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 20))
+                addView(bilingualLabel("Cas gérés", "الملفات المدارة", 15, ink, true), marginParams(0, 0, 0, 4))
+                addView(bilingualLabel("Dossiers en cours: $activeCases", "ملفات جارية: $activeCases", 14, muted, false), marginParams(0, 2, 0, 0))
+                addView(bilingualLabel("Plaintes en cours / شكاوى جارية: $activeComplaints", "شكاوى جارية: $activeComplaints", 14, muted, false), marginParams(0, 2, 0, 0))
+                addView(bilingualLabel("Fermés / مغلقة: $closedCases", "أرشيف: $closedCases", 14, muted, false), marginParams(0, 2, 0, 0))
+                addView(bilingualLabel("Impôts", "الضرائب", 15, ink, true), marginParams(0, 18, 0, 4))
+                addView(bilingualLabel(impots.ifBlank { "0" }, impots.ifBlank { "0" }, 16, green, true))
+                addView(bilingualLabel("CASNOS", "كاسنوس", 15, ink, true), marginParams(0, 12, 0, 4))
+                addView(bilingualLabel(casnos.ifBlank { "0" }, casnos.ifBlank { "0" }, 16, green, true))
+                addView(bilingualLabel("Cotisation", "الاشتراكات", 15, ink, true), marginParams(0, 12, 0, 4))
+                addView(bilingualLabel(subscriptions.ifBlank { "0" }, subscriptions.ifBlank { "0" }, 16, green, true))
+                addView(bilingualLabel("Loyer", "الكراء", 15, ink, true), marginParams(0, 12, 0, 4))
+                addView(bilingualLabel(rent.ifBlank { "0" }, rent.ifBlank { "0" }, 16, green, true))
+                addView(Button(this@MainActivity).apply {
+                    text = "Modifier / تعديل"
+                    setTextColor(Color.WHITE)
+                    background = roundedSurface(bottomGreen)
+                    elevation = dp(2).toFloat()
+                    setOnClickListener {
+                        profileViewMode = false
+                        showEditProfile()
+                    }
+                }, marginParams(0, 24, 0, 0))
+            }
+            root.addView(ScrollView(this).apply { addView(content) })
+        } else {
+            val genderGroup = RadioGroup(this).apply {
+                orientation = RadioGroup.HORIZONTAL
+                gravity = Gravity.CENTER
+                val homme = RadioButton(this@MainActivity).apply { text = "Homme / رجل"; isChecked = gender.let { it.isBlank() || it.lowercase() in listOf("homme", "male", "رجل") } }
+                val femme = RadioButton(this@MainActivity).apply { text = "Femme / مرأة"; isChecked = gender.lowercase() in listOf("femme", "female", "مرأة") }
+                addView(homme, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(femme, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            val passwordInput = EditText(this).apply { hint = "Mot de passe / كلمة المرور"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+            val confirmInput = EditText(this).apply { hint = "Confirmer / تأكيد"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+            val impotsInput = EditText(this).apply { hint = "Impôts / الضرائب"; setText(impots); gravity = Gravity.CENTER }
+            val casnosInput = EditText(this).apply { hint = "CASNOS / كاسنوس"; setText(casnos); gravity = Gravity.CENTER }
+            val subscriptionsInput = EditText(this).apply { hint = "Cotisation / الاشتراكات"; setText(subscriptions); gravity = Gravity.CENTER }
+            val rentInput = EditText(this).apply { hint = "Loyer / الكراء"; setText(rent); gravity = Gravity.CENTER }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(24), dp(20), dp(24), dp(30))
+                addView(ImageView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(80), dp(80))
+                    if (savedPhoto.isNullOrBlank()) setImageResource(R.drawable.profil_icon) else setImageURI(android.net.Uri.parse(savedPhoto))
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setOnClickListener { showProfilePhotoOptions() }
+                }, marginParams(0, 0, 0, 12))
+                addView(label("$first $last", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
+                addView(genderGroup, marginParams(0, 0, 0, 16))
+                addView(styleInput(passwordInput), marginParams(0, 6, 0, 0))
+                addView(styleInput(confirmInput), marginParams(0, 6, 0, 0))
+                addView(bilingualLabel("Impôts", "الضرائب", 15, ink, true), marginParams(0, 18, 0, 4))
+                addView(styleInput(impotsInput), marginParams(0, 4, 0, 0))
+                addView(bilingualLabel("CASNOS", "كاسنوس", 15, ink, true), marginParams(0, 12, 0, 4))
+                addView(styleInput(casnosInput), marginParams(0, 4, 0, 0))
+                addView(bilingualLabel("Cotisation", "الاشتراكات", 15, ink, true), marginParams(0, 12, 0, 4))
+                addView(styleInput(subscriptionsInput), marginParams(0, 4, 0, 0))
+                addView(bilingualLabel("Loyer", "الكراء", 15, ink, true), marginParams(0, 12, 0, 4))
+                addView(styleInput(rentInput), marginParams(0, 4, 0, 0))
+                val buttonRow = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    addView(Button(this@MainActivity).apply {
+                        text = "Enregister / حفظ"
+                        setTextColor(Color.WHITE)
+                        background = roundedSurface(bottomGreen)
+                        elevation = dp(2).toFloat()
+                        setOnClickListener {
+                            val selectedGender = if ((genderGroup.getChildAt(1) as RadioButton).isChecked) "Femme" else "Homme"
+                            if (!validEmail(email)) showTransientMessage("Email incorrect", "البريد الإلكتروني خاطئ")
+                            else if (passwordInput.text.toString() != confirmInput.text.toString()) showTransientMessage("Mots de passe incorrects", "كلمتا المرور غير متطابقتين")
+                            else {
+                                account.edit().putString("gender", selectedGender).putString("password", passwordInput.text.toString()).putString("impots", impotsInput.text.toString()).putString("casnos", casnosInput.text.toString()).putString("subscriptions", subscriptionsInput.text.toString()).putString("rent", rentInput.text.toString()).apply()
+                                profileViewMode = true
+                                showEditProfile()
+                            }
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(56), 1f))
+                    addView(Button(this@MainActivity).apply {
+                        text = "Annuler / إلغاء"
+                        setTextColor(Color.WHITE)
+                        background = roundedSurface(Color.rgb(183, 55, 55))
+                        elevation = dp(2).toFloat()
+                        setOnClickListener {
+                            profileViewMode = true
+                            showEditProfile()
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(8), 0, 0, 0) })
+                }
+                addView(buttonRow, marginParams(0, 24, 0, 0))
+            }
+            root.addView(ScrollView(this).apply { addView(content) })
+        }
+        setContentView(pageWithHeader(root))
+    }
+
+    private fun showProfilePhotoOptions() {
+        val options = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(Button(this@MainActivity).apply {
+                text = "Gallerie / معرض الصور"
+                setOnClickListener { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 901) }
+            }, marginParams(0, 0, 0, 8))
+            addView(Button(this@MainActivity).apply {
+                text = "Supprimer / حذف"
+                setOnClickListener {
+                    account.edit().remove("photo").apply()
+                    showTransientMessage("Photo supprimée", "تم حذف الصورة")
+                    if (currentPage == "profile") showEditProfile()
+                }
+            }, marginParams(0, 0, 0, 8))
+        }
+        AlertDialog.Builder(this).setTitle("Photo de profil").setView(options).setNegativeButton("Annuler / إلغاء", null).show()
+    }
+
+    private fun showCropPhotoDialog(uri: android.net.Uri) {
+        val inputStream = contentResolver.openInputStream(uri)
+        val bitmap = BitmapFactory.decodeStream(inputStream)
+        inputStream?.close()
+        if (bitmap == null) { toast("Impossible de charger l'image"); return }
+        val cropSize = dp(180)
+        val dialog = android.app.AlertDialog.Builder(this).create()
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        val imageContainer = FrameLayout(this)
+        val imageView = ImageView(this).apply {
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.MATRIX
+            minimumWidth = dp(300)
+            minimumHeight = dp(300)
+        }
+        val circleOverlay = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(cropSize, cropSize, Gravity.CENTER)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(3), Color.WHITE)
+                setColor(Color.TRANSPARENT)
+            }
+        }
+        var scale = 1f
+        var lastTouchX = 0f
+        var lastTouchY = 0f
+        var posX = 0f
+        var posY = 0f
+        val matrix = Matrix()
+        imageView.post {
+            val ivw = imageView.width
+            val ivh = imageView.height
+            val bmpw = bitmap.width.toFloat()
+            val bmph = bitmap.height.toFloat()
+            val scaleX = ivw / bmpw
+            val scaleY = ivh / bmph
+            scale = kotlin.math.max(scaleX, scaleY)
+            matrix.setScale(scale, scale)
+            matrix.postTranslate((ivw - bmpw * scale) / 2f, (ivh - bmph * scale) / 2f)
+            imageView.imageMatrix = matrix
+        }
+        imageView.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { lastTouchX = event.x; lastTouchY = event.y; true }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - lastTouchX
+                    val dy = event.y - lastTouchY
+                    matrix.postTranslate(dx, dy)
+                    imageView.imageMatrix = matrix
+                    lastTouchX = event.x
+                    lastTouchY = event.y
+                    true
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> true
+                MotionEvent.ACTION_POINTER_UP -> true
+                else -> false
+            }
+        }
+        imageContainer.addView(imageView)
+        imageContainer.addView(circleOverlay)
+        container.addView(imageContainer, LinearLayout.LayoutParams(-1, dp(320)))
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(Button(this@MainActivity).apply {
+                text = "Enregistrer / حفظ"
+                setTextColor(Color.WHITE)
+                background = roundedSurface(bottomGreen)
+                setOnClickListener {
+                    val result = createCircularBitmap(bitmap, matrix, imageView.width, imageView.height, cropSize)
+                    val saved = java.io.File(filesDir, "profile_crop_${System.currentTimeMillis()}.png")
+                    result.compress(Bitmap.CompressFormat.PNG, 100, saved.outputStream())
+                    account.edit().putString("photo", android.net.Uri.fromFile(saved).toString()).apply()
+                    dialog.dismiss()
+                    showTransientMessage("Photo enregistrée", "تم حفظ الصورة")
+                    if (currentPage == "profile") showEditProfile()
+                }
+            }, LinearLayout.LayoutParams(0, dp(56), 1f))
+            addView(Button(this@MainActivity).apply {
+                text = "Annuler / إلغاء"
+                setTextColor(Color.WHITE)
+                background = roundedSurface(Color.rgb(183, 55, 55))
+                setOnClickListener { dialog.dismiss() }
+            }, LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(8), 0, 0, 0) })
+        }
+        container.addView(buttons, marginParams(0, 12, 0, 0))
+        dialog.setView(container)
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(roundedSurface(popupGreen))
+    }
+
+    private fun createCircularBitmap(source: Bitmap, matrix: Matrix, viewWidth: Int, viewHeight: Int, cropSize: Int): Bitmap {
+        val output = Bitmap.createBitmap(cropSize, cropSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint().apply { isAntiAlias = true }
+        canvas.drawARGB(0, 0, 0, 0)
+        paint.color = Color.WHITE
+        canvas.drawCircle(cropSize / 2f, cropSize / 2f, cropSize / 2f, paint)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        val cropCenterX = viewWidth / 2f
+        val cropCenterY = viewHeight / 2f
+        val cropRadius = cropSize / 2f
+        val inverse = Matrix()
+        matrix.invert(inverse)
+        val srcPoints = floatArrayOf(
+            cropCenterX - cropRadius, cropCenterY - cropRadius,
+            cropCenterX + cropRadius, cropCenterY + cropRadius
+        )
+        inverse.mapPoints(srcPoints)
+        val srcLeft = srcPoints[0].coerceAtLeast(0f)
+        val srcTop = srcPoints[1].coerceAtLeast(0f)
+        val srcRight = srcPoints[2].coerceAtMost(source.width.toFloat())
+        val srcBottom = srcPoints[3].coerceAtMost(source.height.toFloat())
+        val srcRect = android.graphics.Rect(
+            srcLeft.toInt().coerceAtLeast(0),
+            srcTop.toInt().coerceAtLeast(0),
+            srcRight.toInt().coerceAtMost(source.width),
+            srcBottom.toInt().coerceAtMost(source.height)
+        )
+        val dstRect = android.graphics.Rect(0, 0, cropSize, cropSize)
+        if (srcRect.width() > 0 && srcRect.height() > 0) {
+            canvas.drawBitmap(source, srcRect, dstRect, paint)
+        }
+        return output
     }
 
     override fun onBackPressed() {
@@ -755,11 +1113,16 @@ class MainActivity : Activity() {
             return
         }
         if (currentPage == "register") {
-            showWelcome()
+            goBackToPreviousPage()
             return
         }
         if (currentPage == "profile") {
-            showDashboard()
+            if (!profileViewMode) {
+                profileViewMode = true
+                showEditProfile()
+                return
+            }
+            goBackToPreviousPage()
             return
         }
         if (currentPage == "dossiers" || currentPage == "archive") {
@@ -824,6 +1187,12 @@ class MainActivity : Activity() {
             "reminders" -> showActivityRemindersPage(false)
             "demandes" -> showDemandesPage(false)
             "takdimati" -> showTakdimatiPage(false)
+            "plaintes" -> showPlaintesPage()
+            "profile" -> showEditProfile()
+            "about" -> showAboutDialog()
+            "payments" -> showPaymentsDialog()
+            "law" -> showLawsPage(false)
+            "facebook" -> showFacebookPostsPage()
             else -> showDashboard()
         }
     }
@@ -866,9 +1235,7 @@ class MainActivity : Activity() {
                 return
             }
             if (requestCode == 901) {
-                account.edit().putString("photo", data.data.toString()).apply()
-                showTransientMessage("Photo mise à jour", "تم تحديث الصورة")
-                if (currentPage == "profile") showEditProfile()
+                showCropPhotoDialog(data.data!!)
                 return
             }
             if (requestCode == 801) {
@@ -1007,6 +1374,7 @@ class MainActivity : Activity() {
         content.addView(actionButton("Rappel / تذكير") { showActivityRemindersPage() }, marginParams(0, 0, 0, 10))
         content.addView(actionButton("Demandes / طلبات") { showDemandesPage() }, marginParams(0, 0, 0, 10))
         content.addView(actionButton("Takdimati / تقديمات") { showTakdimatiPage() }, marginParams(0, 0, 0, 10))
+        content.addView(actionButton("Plateforme digitale\nالأرضية الرقمية") { openDigitalPlatform() }, marginParams(0, 0, 0, 10))
         content.addView(facebookUpdatesCard(), marginParams(0, 20, 0, 0))
         scroll.addView(content)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -1018,31 +1386,27 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(20), dp(18), dp(20), dp(14))
-        if (currentPage != "dashboard" && currentPage != "welcome") addView(ImageButton(this@MainActivity).apply {
+        addView(ImageButton(this@MainActivity).apply {
             contentDescription = "Retour / رجوع"
             setImageResource(android.R.drawable.ic_media_previous)
-            setColorFilter(Color.BLACK)
+            setColorFilter(bottomGreen)
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { onBackPressed() }
         }, LinearLayout.LayoutParams(dp(48), dp(48)))
-        val brand = TextView(this@MainActivity).apply {
-            text = "Maktabi V 1.0"
-            textSize = 15f
-            setTextColor(ink)
-            typeface = Typeface.DEFAULT_BOLD
+        if (currentPage == "dashboard" || currentPage == "about") {
+            val brand = TextView(this@MainActivity).apply {
+                text = "Maktabi V 1.0"
+                textSize = 15f
+                setTextColor(ink)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        val logo = ImageView(this@MainActivity).apply {
-            setImageResource(com.maktabi.app.R.drawable.maktabi_logo)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            contentDescription = "Maktabi logo"
-        }
-        addView(logo, LinearLayout.LayoutParams(dp(74), dp(46)))
         val menu = ImageButton(this@MainActivity).apply {
             contentDescription = "Menu / القائمة"
             setImageResource(android.R.drawable.ic_menu_sort_by_size)
             gravity = Gravity.CENTER
-            setColorFilter(Color.BLACK)
+            setColorFilter(bottomGreen)
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { showMenu(root) }
         }
@@ -1263,33 +1627,37 @@ class MainActivity : Activity() {
             addView(actionButton("+  Nouveau dossier\n   ملف جديد") { showNewCaseDialog() }, LinearLayout.LayoutParams(0, dp(56), 1f))
             addView(actionButton("Clients\nزبائن") { showClientsPage() }, marginWeightParams(10, 1f))
         }, marginParams(0, 0, 0, 10))
-        val moreButtons = LinearLayout(this@MainActivity).apply {
+        val expandButtons = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(actionButton("Calendrier\nالجدول") { showCalendarPage() }, LinearLayout.LayoutParams(0, dp(56), 1f))
-            addView(actionButton("Plateforme digitale\nالأرضية الرقمية") { openDigitalPlatform() }, marginWeightParams(10, 1f))
+            addView(actionButton("Ajouter une plainte\nشكوى جديدة") { showAddComplaintDialog() }, marginWeightParams(10, 1f))
             visibility = View.GONE
         }
-        val employmentButton = actionButton("Emploi De Temp\nاستعمال الزمن") { showUpdatesPage() }
         val lowerButtons = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(actionButton("Lois\nقوانين") { showLawsPage() }, LinearLayout.LayoutParams(0, dp(56), 1f))
-            addView(employmentButton, marginWeightParams(10, 1f))
+            addView(actionButton("Emploi De Temp\nاستعمال الزمن") { showUpdatesPage() }, marginWeightParams(10, 1f))
             visibility = View.GONE
         }
-        addView(moreButtons, marginParams(0, 0, 0, 10))
+        addView(expandButtons, marginParams(0, 0, 0, 10))
         addView(lowerButtons, marginParams(0, 10, 0, 0))
-        addView(ImageButton(this@MainActivity).apply {
+        val arrow = ImageButton(this@MainActivity).apply {
             contentDescription = "Afficher plus de raccourcis / إظهار المزيد"
             setImageResource(android.R.drawable.arrow_down_float)
-            setColorFilter(ink)
+            setColorFilter(bottomGreen)
             setBackgroundColor(Color.TRANSPARENT)
-            setOnClickListener {
-                val expanded = moreButtons.visibility != View.VISIBLE
-                moreButtons.visibility = if (expanded) View.VISIBLE else View.GONE
-                lowerButtons.visibility = if (expanded) View.VISIBLE else View.GONE
-                setImageResource(if (expanded) android.R.drawable.arrow_up_float else android.R.drawable.arrow_down_float)
-            }
-        }, LinearLayout.LayoutParams(-1, dp(42)))
+        }
+        var expanded = false
+        arrow.setOnClickListener {
+            expanded = !expanded
+            expandButtons.visibility = if (expanded) View.VISIBLE else View.GONE
+            lowerButtons.visibility = if (expanded) View.VISIBLE else View.GONE
+            arrow.setImageResource(if (expanded) android.R.drawable.arrow_up_float else android.R.drawable.arrow_down_float)
+            val target = if (expanded) 1f else 0f
+            expandButtons.animate().alpha(target).setDuration(300).start()
+            lowerButtons.animate().alpha(target).setDuration(300).start()
+        }
+        addView(arrow, LinearLayout.LayoutParams(-1, dp(42)))
     }
 
     private fun openDigitalPlatform() {
@@ -1866,32 +2234,66 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(32))
         }
-        content.addView(bilingualLabel("Dossiers", "الملفات", 26, ink, true))
-        val currentColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val archivedColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val pageTitle = if (showArchivedOnly) "Archive / أرشيف" else "Dossiers / الملفات"
+        content.addView(bilingualLabel(pageTitle, if (showArchivedOnly) "أرشيف" else "الملفات", 26, ink, true))
+        val currentCasesColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val currentComplaintsColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val archivedCasesColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val archivedComplaintsColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(searchBar("Rechercher par numéro, nom ou titre / بحث", "Rechercher / بحث") { query ->
-            if (showArchivedOnly) renderCaseColumn(archivedColumn, true, query)
-            else {
-                renderCaseColumn(currentColumn, false, query)
-                renderCaseColumn(archivedColumn, true, query)
-            }
+            renderCaseColumn(currentCasesColumn, false, query)
+            renderComplaintColumn(currentComplaintsColumn, false, query)
+            renderCaseColumn(archivedCasesColumn, true, query)
+            renderComplaintColumn(archivedComplaintsColumn, true, query)
         }, marginParams(0, 16, 0, 0))
         if (!showArchivedOnly) {
             content.addView(bilingualLabel("Dossiers en cours", "الملفات الجارية", 19, green, true), marginParams(0, 26, 0, 10))
-            content.addView(currentColumn)
-            renderCaseColumn(currentColumn, false, "")
-            content.addView(bilingualLabel("Dossiers Classés", "ملفات الأرشيف", 19, muted, true), marginParams(0, 26, 0, 10))
-            content.addView(archivedColumn)
-            renderCaseColumn(archivedColumn, true, "")
+            content.addView(currentCasesColumn)
+            renderCaseColumn(currentCasesColumn, false, "")
+            content.addView(bilingualLabel("Plaintes en cours / شكاوى جارية", "شكاوى جارية", 19, green, true), marginParams(0, 26, 0, 10))
+            content.addView(currentComplaintsColumn)
+            renderComplaintColumn(currentComplaintsColumn, false, "")
+            content.addView(bilingualLabel("Dossiers Archivés / مغلقة", "أرشيف الملفات", 19, muted, true), marginParams(0, 26, 0, 10))
+            content.addView(archivedCasesColumn)
+            renderCaseColumn(archivedCasesColumn, true, "")
+            content.addView(bilingualLabel("Plaintes Archivées", "أرشيف الشكاوى", 19, muted, true), marginParams(0, 26, 0, 10))
+            content.addView(archivedComplaintsColumn)
+            renderComplaintColumn(archivedComplaintsColumn, true, "")
         } else {
-            content.addView(bilingualLabel("Dossiers Archivés", "ملفات مغلقة", 19, muted, true), marginParams(0, 26, 0, 10))
-            content.addView(archivedColumn)
-            renderCaseColumn(archivedColumn, true, "")
+            content.addView(bilingualLabel("Dossiers Archivés / مغلقة", "ملفات مغلقة", 19, muted, true), marginParams(0, 26, 0, 10))
+            content.addView(archivedCasesColumn)
+            renderCaseColumn(archivedCasesColumn, true, "")
+            content.addView(bilingualLabel("Plaintes Archivées", "أرشيف الشكاوى", 19, muted, true), marginParams(0, 26, 0, 10))
+            content.addView(archivedComplaintsColumn)
+            renderComplaintColumn(archivedComplaintsColumn, true, "")
         }
         scroll.addView(content)
         page.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+    }
+
+    private fun renderComplaintColumn(container: LinearLayout, archived: Boolean, query: String) {
+        container.removeAllViews()
+        val records = complaintRecords.filter { (it.status == "Archivé") == archived && matchesComplaintSearch(it, query) }
+        if (records.isEmpty()) container.addView(bilingualLabel(if (archived) "Aucune plainte archivée" else "Aucune plainte en cours", if (archived) "لا توجد شكاوى مغلقة" else "لا توجد شكاوى جارية", 15, muted, false))
+        records.forEach { complaint ->
+            container.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = roundedSurface(Color.WHITE)
+                elevation = dp(2).toFloat()
+                addView(label(complaint.title.ifBlank { "Plainte ${complaint.number}/${complaint.year.takeLast(2)}" }, 19, ink, true).apply { gravity = Gravity.CENTER })
+                addView(label("${complaint.client} · ${complaint.date}", 17, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
+                setOnClickListener { openComplaintDetails(complaint) }
+            }, marginParams(0, 0, 0, 10))
+        }
+    }
+
+    private fun matchesComplaintSearch(complaint: ComplaintRecord, query: String): Boolean {
+        val normalized = query.trim().lowercase()
+        if (normalized.isBlank()) return true
+        return listOf(complaint.title, complaint.client, complaint.number, complaint.status).any { it.lowercase().contains(normalized) }
     }
 
     private fun showUpdatesPage(addToHistory: Boolean = true) {
@@ -3467,11 +3869,7 @@ class MainActivity : Activity() {
             elevation = dp(2).toFloat()
             setOnClickListener { showEditCase(record) }
         }, LinearLayout.LayoutParams(-1, dp(66)).apply { setMargins(dp(20), dp(18), dp(20), dp(8)) })
-        val tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), 0, dp(8), 0)
-        }
-        val panel = FrameLayout(this)
+        val tabContainer = TabSwipeLayout(this)
         val names = listOf("Infos" to "معلومات", "Mise A Jour" to "التحديثات", "Notes" to "ملاحظات")
         var selectedTab = selectedCaseTab
         val updateButton = actionButton("Mettre à jour    تحديث") { showUpdateDialog(record) }
@@ -3481,6 +3879,7 @@ class MainActivity : Activity() {
             reminderStatus.visibility = if (selectedTab == 0) View.VISIBLE else View.GONE
         }
         lateinit var tabButtons: List<Button>
+        val panel = FrameLayout(this)
         tabButtons = names.mapIndexed { index, name ->
             Button(this).apply {
                 text = "${name.first}\n${name.second}"
@@ -3492,28 +3891,18 @@ class MainActivity : Activity() {
             }
         }
         tabButtons.forEachIndexed { index, button ->
-            tabs.addView(button, if (index == 0) LinearLayout.LayoutParams(0, dp(54), 1f) else marginWeightParams(8, 1f).apply { height = dp(54) })
+            tabContainer.addView(button, if (index == 0) LinearLayout.LayoutParams(0, dp(54), 1f) else marginWeightParams(8, 1f).apply { height = dp(54) })
         }
-        root.addView(tabs)
+        tabContainer.selectedIndex = selectedTab
+        tabContainer.setOnSwipeListener { target ->
+            selectedTab = target
+            selectedCaseTab = target
+            refreshFixedActions()
+            refreshCaseTab(panel, record, target, tabButtons)
+        }
+        root.addView(tabContainer)
         refreshCaseTab(panel, record, selectedTab, tabButtons)
         refreshFixedActions()
-        var downX = 0f
-        panel.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> { downX = event.x; true }
-                MotionEvent.ACTION_UP -> {
-                    val delta = event.x - downX
-                    if (kotlin.math.abs(delta) > dp(50)) {
-                        selectedTab = (selectedTab + if (delta < 0) 1 else names.size - 1) % names.size
-                        selectedCaseTab = selectedTab
-                        refreshFixedActions()
-                        refreshCaseTab(panel, record, selectedTab, tabButtons)
-                    }
-                    true
-                }
-                else -> true
-            }
-        }
         root.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(reminderStatus, LinearLayout.LayoutParams(-1, dp(42)).apply { setMargins(dp(20), 0, dp(20), dp(4)) })
         root.addView(updateButton, LinearLayout.LayoutParams(-1, dp(60)).apply { setMargins(dp(20), 0, dp(20), dp(8)) })
@@ -4420,44 +4809,64 @@ class MainActivity : Activity() {
             setPadding(dp(22), dp(28), dp(18), dp(18))
             background = roundedSurface(popupGreen)
         }
-        drawer.addView(profileHeader())
+        val gender = account.getString("gender", "") ?: ""
+        val genderRes = when (gender.lowercase()) {
+            "femme", "female", "مرأة" -> R.drawable.profil_icon
+            else -> R.drawable.profil_icon
+        }
+        drawer.addView(ImageView(this@MainActivity).apply {
+            setImageResource(genderRes)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LinearLayout.LayoutParams(-1, dp(90))
+        }, LinearLayout.LayoutParams(-1, dp(90)))
         drawer.addView(menuDivider())
         val menuItems = listOf(
             "Home" to "الرئيسية",
             "Dossiers" to "ملفات",
-            "Ajouter un dossier" to "إضافة ملف",
+            "Archives" to "أرشيف",
+            "Plaintes" to "شكاوى",
             "Emploi De Temp" to "استعمال الزمن",
             "Lois" to "قوانين",
             "Paramètres" to "إعدادات",
-            "Fermer Session" to "خروج"
+            "A propos" to "حول التطبيق"
         )
         menuItems.forEachIndexed { index, item ->
             val selectedPage = when (index) {
                 0 -> "dashboard"
                 1 -> "dossiers"
-                3 -> "updates"
-                4 -> "laws"
+                2 -> "archive"
+                3 -> "plaintes"
+                4 -> "updates"
+                5 -> "laws"
                 else -> ""
             }
             drawer.addView(drawerItem(item.first, item.second, currentPage == selectedPage) {
                 root.removeView(scrim)
                 root.removeView(drawer)
-                if (index == 0) showDashboard()
-                if (index == 1) openDossiersPage()
-                if (index == 2) showNewCaseDialog()
-                if (index == 3) showUpdatesPage()
-                if (index == 4) showLawsPage()
-                if (index == 5) showSettingsDialog()
-                if (index == 6) {
-                    useAuthAccount()
-                    caseRecords.clear()
-                    caseUpdates.clear()
-                    caseReminders.clear()
-                    refreshCounts()
-                    showWelcome()
+                when (index) {
+                    0 -> showDashboard()
+                    1 -> openDossiersPage()
+                    2 -> showDossiersPage(true)
+                    3 -> showPlaintesPage()
+                    4 -> showUpdatesPage()
+                    5 -> showLawsPage()
+                    6 -> showSettingsDialog()
+                    7 -> showAboutDialog()
                 }
             })
         }
+        drawer.addView(drawerItem("Fermer Session", "خروج", false) {
+            root.removeView(scrim)
+            root.removeView(drawer)
+            useAuthAccount()
+            caseRecords.clear()
+            caseUpdates.clear()
+            caseReminders.clear()
+            complaintRecords.clear()
+            complaintUpdates.clear()
+            refreshCounts()
+            showWelcome()
+        })
         val footer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -4466,8 +4875,6 @@ class MainActivity : Activity() {
                 setImageResource(R.drawable.maktabi_logo)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
             }, LinearLayout.LayoutParams(dp(90), dp(52)))
-            addView(label("Mekki Mohamed", 13, muted, true))
-            addView(label("Version 1.0", 12, muted, false), marginParams(0, 4, 0, 0))
         }
         drawer.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) })
         drawer.addView(footer, LinearLayout.LayoutParams(-1, -2))
@@ -4482,10 +4889,294 @@ class MainActivity : Activity() {
         drawer.animate().translationX(0f).setDuration(220).start()
     }
 
+    private fun showAboutDialog() {
+        currentPage = "about"
+        pageHistory.add(currentPage)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            setBackgroundColor(paper)
+            addView(label("Maktabi V 1.0", 22, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 16))
+            addView(label("Une application professionnelle et élégante, pensée pour garder votre cabinet dans votre poche, où que vous soyez. Gérez vos clients, dossiers, audiences, tâches et échéances depuis une seule plateforme, simplement et efficacement. Gagnez du temps, restez organisé et ne manquez plus aucune échéance importante.", 15, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 8))
+            addView(label("تطبيق احترافي وأنيق يضع مكتبك في جيبك، لتبقى على اطلاع دائم بملفاتك أينما كنت. تطبيق لإدارة القضايا، الدعاوى، الجلسات، المهام والمواعيد القانونية من منصة واحدة بكل سهولة وفعالية. وفّر وقتك، نظّم ملفاتك، ولا تفوّت أي أجل قانوني مهم.", 15, ink, false).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_RTL }, marginParams(0, 0, 0, 20))
+            addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { setMargins(0, 0, 0, dp(16)) }; setBackgroundColor(muted) })
+            addView(label("Développeur : Mekki Mohamed", 16, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 6))
+            addView(label("Avocat agréé par le barreau de Tiaret", 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 4))
+            addView(label("محام معتمد لدى منظمة المحامين ناحية تيارت", 14, muted, false).apply { gravity = Gravity.CENTER; textDirection = View.TEXT_DIRECTION_RTL }, marginParams(0, 0, 0, 20))
+            addView(label("Version 1.0", 14, muted, false).apply { gravity = Gravity.CENTER })
+        }
+        setContentView(pageWithHeader(ScrollView(this).apply { addView(content) }))
+    }
+
+    private fun showPlaintesPage() {
+        if (currentPage != "plaintes") pageHistory.add(currentPage)
+        currentPage = "plaintes"
+        val content = pageContent("Plaintes", "شكاوى")
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (complaintRecords.isEmpty()) list.addView(bilingualLabel("Aucune plainte", "لا توجد شكاوى", 18, muted, false))
+        complaintRecords.forEach { complaint ->
+            list.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = roundedSurface(Color.WHITE)
+                elevation = dp(2).toFloat()
+                addView(label(complaint.title.ifBlank { "Plainte ${complaint.number}/${complaint.year.takeLast(2)}" }, 20, ink, true).apply { gravity = Gravity.CENTER })
+                addView(label("${complaint.client} · ${complaint.date}", 16, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                addView(label(complaint.status, 14, if (complaint.status == "En cours") green else muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                setOnClickListener { openComplaintDetails(complaint) }
+            }, marginParams(0, 0, 0, 10))
+        }
+        content.addView(list)
+        setContentView(pageWithHeader(ScrollView(this).apply { addView(content) }))
+    }
+
+    private fun openComplaintDetails(complaint: ComplaintRecord) {
+        pageHistory.add(currentPage)
+        currentPage = "complaint"
+        selectedComplaint = complaint
+        showComplaintDetails(complaint)
+    }
+
+    private fun showComplaintDetails(complaint: ComplaintRecord) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(paper)
+        }
+        val isClosed = complaint.status != "En cours"
+        if (isClosed) {
+            root.addView(Button(this).apply {
+                text = "Restaurer / استرجاع الشكوى"
+                textSize = 16f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = roundedSurface(bottomGreen)
+                elevation = dp(2).toFloat()
+                setOnClickListener {
+                    val index = complaintRecords.indexOfFirst { it.number == complaint.number && it.year == complaint.year }
+                    if (index >= 0) complaintRecords[index] = complaint.copy(status = "En cours")
+                    saveComplaints()
+                    showPlaintesPage()
+                }
+            }, LinearLayout.LayoutParams(-1, dp(66)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
+            root.addView(Button(this).apply {
+                text = "Supprimer / حذف"
+                textSize = 16f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = roundedSurface(Color.rgb(183, 55, 55))
+                elevation = dp(2).toFloat()
+                setOnClickListener {
+                    complaintRecords.removeAll { it.number == complaint.number && it.year == complaint.year }
+                    complaintUpdates.remove(complaintKey(complaint))
+                    saveComplaints()
+                    showPlaintesPage()
+                }
+            }, LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(0), dp(20), dp(24)) })
+            setContentView(root)
+            return
+        }
+        root.addView(Button(this).apply {
+            text = "Modifier / تعديل"
+            textSize = 16f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundedSurface(bottomGreen)
+            elevation = dp(2).toFloat()
+            setOnClickListener { showEditComplaintDialog(complaint) }
+        }, LinearLayout.LayoutParams(-1, dp(66)).apply { setMargins(dp(20), dp(18), dp(20), dp(8)) })
+        val tabContainer = TabSwipeLayout(this)
+        val tabNames = listOf("Infos" to "معلومات", "Mise A Jour" to "التحديثات", "Notes" to "ملاحظات")
+        var selectedTab = selectedComplaintTab
+        tabNames.forEachIndexed { index, name ->
+            val btn = Button(this).apply {
+                text = "${name.first}\n${name.second}"
+                textSize = 12f
+                isAllCaps = false
+                tabButtonStyle(index == selectedTab)
+                elevation = dp(2).toFloat()
+                setOnClickListener { selectedTab = index; selectedComplaintTab = index; refreshComplaintTabs(tabContainer, complaint, selectedTab) }
+            }
+            tabContainer.addView(btn, if (index == 0) LinearLayout.LayoutParams(0, dp(54), 1f) else marginWeightParams(8, 1f).apply { height = dp(54) })
+        }
+        tabContainer.selectedIndex = selectedTab
+        tabContainer.setOnSwipeListener { target ->
+            selectedTab = target
+            selectedComplaintTab = target
+            refreshComplaintTabs(tabContainer, complaint, target)
+        }
+        root.addView(tabContainer)
+        val panel = FrameLayout(this)
+        root.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
+        refreshComplaintTabs(panel, complaint, selectedTab)
+        root.addView(Button(this).apply {
+            text = "Archiver / غلق الشكوى"
+            textSize = 15f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundedSurface(bottomGreen)
+            elevation = dp(2).toFloat()
+            setOnClickListener { confirmArchiveComplaint(complaint) }
+        }, LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
+        setContentView(root)
+    }
+
+    private fun refreshComplaintTabs(container: ViewGroup, complaint: ComplaintRecord, tab: Int) {
+        container.removeAllViews()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        when (tab) {
+            0 -> {
+                content.addView(bilingualLabel("N. Plainte", "رقم الشكوى", 16, ink, true))
+                content.addView(label("${complaint.number}/${complaint.year.takeLast(2)}", 20, green, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
+                content.addView(bilingualLabel("Client", "الزبون", 16, ink, true))
+                content.addView(label(complaint.client, 18, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
+                content.addView(bilingualLabel("Titre", "العنوان", 16, ink, true))
+                content.addView(label(complaint.title, 18, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
+                content.addView(bilingualLabel("Statut", "الحالة", 16, ink, true))
+                content.addView(label(complaint.status, 18, if (complaint.status == "En cours") green else muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
+            }
+            1 -> {
+                val updates = complaintUpdates[complaintKey(complaint)].orEmpty()
+                if (updates.isEmpty()) content.addView(bilingualLabel("Aucune mise a jour", "لا توجد تحديثات", 16, muted, false))
+                updates.forEach { update ->
+                    content.addView(LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        background = roundedSurface(Color.WHITE)
+                        addView(label(update.status, 17, ink, true).apply { gravity = Gravity.CENTER })
+                        addView(label(update.date, 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                        addView(label(update.reason, 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
+                    }, marginParams(0, 0, 0, 8))
+                }
+            }
+            2 -> {
+                content.addView(bilingualLabel("Notes", "ملاحظات", 16, ink, true))
+                content.addView(styleInput(EditText(this).apply { setText(complaint.notes); hint = "Ajouter une note / إضافة ملاحظة"; minLines = 4; gravity = Gravity.TOP }), LinearLayout.LayoutParams(-1, dp(160)))
+            }
+        }
+        container.addView(ScrollView(this).apply { addView(content) })
+    }
+
+    private fun confirmArchiveComplaint(complaint: ComplaintRecord) {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Archiver cette plainte ? / هل تريد غلق هذه الشكوى؟")
+            .setMessage(complaint.title.ifBlank { "Plainte ${complaint.number}" })
+            .setNegativeButton("Non / لا", null)
+            .setPositiveButton("Oui / نعم") { _, _ ->
+                val index = complaintRecords.indexOfFirst { it.number == complaint.number && it.year == complaint.year }
+                if (index >= 0) complaintRecords[index] = complaint.copy(status = "Archivé")
+                saveComplaints()
+                showPlaintesPage()
+            }
+            .create()
+        dialog.setOnShowListener { dialog.window?.setBackgroundDrawable(roundedSurface(popupGreen)) }
+        dialog.show()
+    }
+
+    private fun showEditComplaintDialog(complaint: ComplaintRecord) {
+        val titleInput = styleInput(EditText(this).apply { setText(complaint.title); hint = "Titre / العنوان" })
+        val clientInput = styleInput(EditText(this).apply { setText(complaint.client); hint = "Client / الزبون" })
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(titleInput, marginParams(0, 8, 0, 0))
+            addView(clientInput, marginParams(0, 8, 0, 0))
+        }
+        AlertDialog.Builder(this).setTitle("Modifier la plainte / تعديل الشكوى").setView(form)
+            .setNegativeButton("Annuler / إلغاء", null)
+            .setPositiveButton("Enregistrer / حفظ") { _, _ ->
+                val index = complaintRecords.indexOfFirst { it.number == complaint.number && it.year == complaint.year }
+                if (index >= 0) {
+                    complaintRecords[index] = complaint.copy(title = titleInput.text.toString(), client = clientInput.text.toString())
+                    saveComplaints()
+                    showComplaintDetails(complaintRecords[index])
+                }
+            }.show()
+    }
+
+    private fun complaintKey(complaint: ComplaintRecord): String = "${complaint.number}_${complaint.year}"
+
+    private fun saveComplaints() {
+        val array = JSONArray()
+        complaintRecords.forEach { c ->
+            array.put(JSONObject().apply {
+                put("number", c.number); put("year", c.year); put("title", c.title); put("client", c.client); put("phone", c.phone); put("adverse", c.adverse); put("status", c.status); put("date", c.date); put("notes", c.notes)
+            })
+        }
+        val updates = JSONObject()
+        complaintUpdates.forEach { (key, values) ->
+            val arr = JSONArray()
+            values.forEach { u -> arr.put(JSONObject().apply { put("date", u.date); put("status", u.status); put("reason", u.reason) }) }
+            updates.put(key, arr)
+        }
+        account.edit().putString("complaints", array.toString()).putString("complaintUpdates", updates.toString()).apply()
+    }
+
+    private fun loadComplaints() {
+        complaintRecords.clear()
+        complaintUpdates.clear()
+        val saved = account.getString("complaints", "")
+        if (!saved.isNullOrBlank()) runCatching {
+            val array = JSONArray(saved)
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                complaintRecords.add(ComplaintRecord(item.optString("number"), item.optString("year"), item.optString("title"), item.optString("client"), item.optString("phone"), item.optString("adverse"), item.optString("status", "En cours"), item.optString("date"), item.optString("notes")))
+            }
+        }
+        val updates = account.getString("complaintUpdates", "")
+        if (!updates.isNullOrBlank()) runCatching {
+            val objectData = JSONObject(updates)
+            objectData.keys().forEach { key ->
+                val array = objectData.getJSONArray(key)
+                complaintUpdates[key] = MutableList(array.length()) { i ->
+                    val item = array.getJSONObject(i)
+                    CaseUpdate(item.optString("date"), item.optString("status"), item.optString("reason"))
+                }
+            }
+        }
+    }
+
+    private fun showAddComplaintDialog() {
+        val numberInput = EditText(this).apply { hint = "N. Plainte / رقم الشكوى"; inputType = InputType.TYPE_CLASS_NUMBER }
+        val yearInput = EditText(this).apply { hint = "Année / السنة"; inputType = InputType.TYPE_CLASS_NUMBER }
+        val titleInput = styleInput(EditText(this).apply { hint = "Titre / العنوان" })
+        val clientInput = styleInput(EditText(this).apply { hint = "Client / الزبون" })
+        val adverseInput = styleInput(EditText(this).apply { hint = "Adverse / الخصم" })
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(numberInput, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(yearInput, LinearLayout.LayoutParams(0, -2, 1f))
+            })
+            addView(titleInput, marginParams(0, 8, 0, 0))
+            addView(clientInput, marginParams(0, 8, 0, 0))
+            addView(adverseInput, marginParams(0, 8, 0, 0))
+        }
+        AlertDialog.Builder(this).setTitle("Nouvelle plainte / شكوى جديدة").setView(form)
+            .setNegativeButton("Annuler / إلغاء", null)
+            .setPositiveButton("Créer / إنشاء") { _, _ ->
+                val number = numberInput.text.toString().trim()
+                val year = yearInput.text.toString().trim()
+                if (number.isBlank() || year.isBlank() || titleInput.text.toString().isBlank() || clientInput.text.toString().isBlank()) {
+                    showTransientMessage("Numéro, année, titre et client obligatoires", "رقم الشكوى والسنة والعنوان والزبون إجبارية")
+                    return@setPositiveButton
+                }
+                val today = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).format(java.util.Date())
+                complaintRecords.add(ComplaintRecord(number, year, titleInput.text.toString().trim(), clientInput.text.toString().trim(), "", adverseInput.text.toString().trim(), "En cours", today))
+                saveComplaints()
+                showPlaintesPage()
+            }.show()
+    }
+
     private fun profileHeader(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        setOnClickListener { showEditProfile() }
+        setOnClickListener { profileViewMode = true; showEditProfile() }
         val avatar = FrameLayout(this@MainActivity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(100), dp(96))
         }
