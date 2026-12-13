@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1029845287117",
+    "project_id": "maktabi-f5fd4",
+    "storage_bucket": "maktabi-f5fd4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1029845287117:android:c08830a05d82783d852984",
+        "android_client_info": {
+          "package_name": "com.maktabi1"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAlOUI8S_B4irIS39H8y8isMRwuAW1gUQs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

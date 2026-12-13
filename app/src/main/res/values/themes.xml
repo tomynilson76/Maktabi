@@ -3,8 +3,34 @@
     <style name="Theme.Maktabi" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">@color/gold</item>
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowAnimationStyle">@style/MaktabiDialogWindowAnimation</item>
+        <item name="android:alertDialogTheme">@style/Theme.Maktabi.Popup</item>
+        <item name="android:datePickerDialogTheme">@style/Theme.Maktabi.Popup</item>
+        <item name="android:timePickerDialogTheme">@style/Theme.Maktabi.Popup</item>
         <item name="android:navigationBarColor">@color/paper</item>
         <item name="android:statusBarColor">@color/paper</item>
         <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Theme.Maktabi.NoActionBar" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowAnimationStyle">@style/MaktabiDialogWindowAnimation</item>
+        <item name="android:alertDialogTheme">@style/Theme.Maktabi.Popup</item>
+        <item name="android:datePickerDialogTheme">@style/Theme.Maktabi.Popup</item>
+        <item name="android:timePickerDialogTheme">@style/Theme.Maktabi.Popup</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+    <style name="Theme.Maktabi.Popup" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/gold</item>
+        <item name="android:windowBackground">@drawable/popup_window_background</item>
+        <item name="android:windowAnimationStyle">@style/MaktabiDialogWindowAnimation</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+    <style name="MaktabiDialogWindowAnimation">
+        <item name="android:windowEnterAnimation">@anim/dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/dialog_exit</item>
     </style>
 </resources>

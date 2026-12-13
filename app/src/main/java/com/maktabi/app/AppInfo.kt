@@ -1,0 +1,6 @@
+package com.maktabi.app
+
+object AppInfo {
+    const val versionName = "3.1"
+    const val displayName = "Maktabi 3.1"
+}

@@ -1,0 +1,480 @@
+package com.maktabi.app
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Transaction
+
+internal class FirestoreAccountSync(
+    context: Context,
+    private val userId: String,
+    private val deviceId: String,
+    private val account: SharedPreferences,
+    private val onRemoteDataApplied: () -> Unit,
+    private val onReady: () -> Unit,
+    private val onConflict: () -> Unit,
+    private val onError: (Exception) -> Unit,
+    private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
+) : AutoCloseable {
+    private data class BootstrapResult(
+        val data: Map<String, Any>,
+        val created: Boolean,
+        val hasDocument: Boolean
+    )
+
+    private val document: DocumentReference = firestore
+        .collection("maktabiUsers")
+        .document(userId)
+        .collection("sync")
+        .document("state")
+    private val syncFiles = FirestoreSyncFiles(context, userId, deviceId)
+    private val handler = Handler(Looper.getMainLooper())
+    private var snapshotListener: ListenerRegistration? = null
+    private var started = false
+    private var closed = false
+    private var initialized = false
+    private var conflictPaused = false
+    private var serverConfirmedMissing = false
+    private var bootstrapInProgress = false
+    private var uploadInProgress = false
+    private var initialMergeInProgress = false
+    private var remoteApplyInProgress = false
+    private var pendingRemoteSnapshot: DocumentSnapshot? = null
+    private var localDirty = false
+    private var lastCloudData: Map<String, Any>? = null
+    private var readyNotified = false
+    private var retryAttempt = 0
+    private var lastErrorText = ""
+    private var lastErrorAt = 0L
+
+    private val uploadRunnable = Runnable { uploadLatest() }
+    private val bootstrapRetryRunnable = Runnable { bootstrapIfNeeded() }
+    private val uploadRetryRunnable = Runnable { uploadLatest() }
+    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key in FirestoreSyncCodec.excludedPreferenceKeys || closed) return@OnSharedPreferenceChangeListener
+        if (!initialized) {
+            if (serverConfirmedMissing && !conflictPaused) bootstrapIfNeeded()
+            return@OnSharedPreferenceChangeListener
+        }
+        try {
+            val current = localSnapshot()
+            if (current != lastCloudData) {
+                localDirty = true
+                queueUpload()
+            }
+        } catch (error: Exception) {
+            reportError(error)
+        }
+    }
+
+    fun start() {
+        if (started || closed) return
+        started = true
+        account.registerOnSharedPreferenceChangeListener(preferenceListener)
+        snapshotListener = document.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+            if (closed) return@addSnapshotListener
+            if (error != null) {
+                reportError(error)
+                return@addSnapshotListener
+            }
+            if (snapshot == null || snapshot.metadata.isFromCache || bootstrapInProgress) return@addSnapshotListener
+            if (remoteApplyInProgress) {
+                pendingRemoteSnapshot = snapshot
+                return@addSnapshotListener
+            }
+            handleServerSnapshot(snapshot)
+        }
+    }
+
+    private fun handleServerSnapshot(snapshot: DocumentSnapshot) {
+        try {
+            if (!snapshot.exists()) {
+                serverConfirmedMissing = true
+                if (initialized) {
+                    initialized = false
+                    conflictPaused = true
+                    onConflict()
+                } else if (!conflictPaused) {
+                    bootstrapIfNeeded()
+                }
+                return
+            }
+
+            serverConfirmedMissing = false
+            val cloudData = readCloudData(snapshot)
+            if (conflictPaused) {
+                if (cloudData == localSnapshot()) markReady(cloudData)
+                return
+            }
+            if (!initialized) {
+                reconcileInitialData(cloudData)
+                return
+            }
+
+            val localData = localSnapshot()
+            if (localData == cloudData) {
+                lastCloudData = cloudData
+                localDirty = false
+                return
+            }
+            if (localData != lastCloudData) localDirty = true
+            if (localDirty || snapshot.metadata.hasPendingWrites()) {
+                localDirty = true
+                queueUpload(0)
+            } else {
+                applyCloudData(cloudData)
+            }
+        } catch (error: Exception) {
+            conflictPaused = true
+            reportError(error)
+        }
+    }
+
+    private fun reconcileInitialData(cloudData: Map<String, Any>) {
+        val localData = localSnapshot()
+        when {
+            localData == cloudData -> markReady(cloudData)
+            localData.isEmpty() && cloudData.isNotEmpty() -> applyCloudData(cloudData)
+            cloudData.isEmpty() && localData.isNotEmpty() -> {
+                markReady(cloudData)
+                localDirty = true
+                queueUpload(0)
+            }
+            localData.isEmpty() && cloudData.isEmpty() -> markReady(cloudData)
+            else -> {
+                if (initialMergeInProgress) return
+                initialMergeInProgress = true
+                syncFiles.uploadSnapshot(account.all)
+                    .addOnSuccessListener { uploadedLocalData ->
+                        initialMergeInProgress = false
+                        if (closed) return@addOnSuccessListener
+                        val mergedData = FirestoreSyncMerge.merge(uploadedLocalData, cloudData, deviceId)
+                        Log.w(TAG, "Local and cloud account data were merged; conflicting values were archived.")
+                        applyCloudData(mergedData, cloudBaseline = cloudData)
+                    }
+                    .addOnFailureListener { error ->
+                        initialMergeInProgress = false
+                        reportError(error)
+                        handler.postDelayed({
+                            if (!closed && !initialized && !conflictPaused) reconcileInitialData(cloudData)
+                        }, nextRetryDelay())
+                    }
+            }
+        }
+    }
+
+    private fun bootstrapIfNeeded() {
+        if (closed || initialized || conflictPaused || bootstrapInProgress || !serverConfirmedMissing) return
+        bootstrapInProgress = true
+        val uploadTask = try {
+            syncFiles.uploadSnapshot(account.all)
+        } catch (error: Exception) {
+            bootstrapInProgress = false
+            reportError(error)
+            scheduleBootstrapRetry()
+            return
+        }
+        uploadTask
+            .addOnSuccessListener { localData ->
+                if (closed) {
+                    bootstrapInProgress = false
+                    return@addOnSuccessListener
+                }
+                firestore.runTransaction { transaction: Transaction ->
+                    val existing = transaction.get(document)
+                    if (existing.exists()) {
+                        BootstrapResult(readCloudData(existing), created = false, hasDocument = true)
+                    } else {
+                        if (localData.isEmpty()) {
+                            BootstrapResult(emptyMap(), created = false, hasDocument = false)
+                        } else {
+                            transaction.set(document, cloudDocument(localData))
+                            BootstrapResult(localData, created = true, hasDocument = true)
+                        }
+                    }
+                }.addOnSuccessListener { result ->
+                    bootstrapInProgress = false
+                    retryAttempt = 0
+                    serverConfirmedMissing = !result.hasDocument
+                    if (!result.hasDocument) {
+                        if (localSnapshot().isNotEmpty()) scheduleBootstrapRetry()
+                    } else if (result.created) {
+                        val latestLocalData = localSnapshot()
+                        markReady(result.data)
+                        if (latestLocalData != result.data) {
+                            localDirty = true
+                            queueUpload(0)
+                        }
+                    } else {
+                        serverConfirmedMissing = false
+                        reconcileInitialData(result.data)
+                    }
+                }.addOnFailureListener { error ->
+                    bootstrapInProgress = false
+                    reportError(error)
+                    scheduleBootstrapRetry()
+                }
+            }
+            .addOnFailureListener { error ->
+                bootstrapInProgress = false
+                reportError(error)
+                scheduleBootstrapRetry()
+            }
+    }
+
+    private fun markReady(data: Map<String, Any>) {
+        initialized = true
+        conflictPaused = false
+        serverConfirmedMissing = false
+        lastCloudData = data
+        localDirty = false
+        retryAttempt = 0
+        if (!readyNotified) {
+            readyNotified = true
+            Log.i(TAG, "Cloud account sync is ready.")
+            onReady()
+        }
+    }
+
+    private fun applyCloudData(
+        cloudData: Map<String, Any>,
+        cloudBaseline: Map<String, Any> = cloudData
+    ) {
+        if (closed || remoteApplyInProgress) return
+        remoteApplyInProgress = true
+        val restoreTask = try {
+            syncFiles.restoreSnapshot(cloudData, account.all)
+        } catch (error: Exception) {
+            remoteApplyInProgress = false
+            conflictPaused = true
+            reportError(error)
+            handler.postDelayed({
+                if (!closed) {
+                    conflictPaused = false
+                    applyCloudData(cloudData, cloudBaseline)
+                }
+            }, nextRetryDelay())
+            return
+        }
+        restoreTask
+            .addOnSuccessListener { decoded ->
+                remoteApplyInProgress = false
+                if (closed) return@addOnSuccessListener
+                try {
+                    val editor = account.edit()
+                    account.all.keys
+                        .filter { it !in FirestoreSyncCodec.excludedPreferenceKeys && it !in decoded }
+                        .forEach(editor::remove)
+                    decoded.forEach { (key, value) ->
+                        when (value) {
+                            is String -> editor.putString(key, value)
+                            is Boolean -> editor.putBoolean(key, value)
+                            is Int -> editor.putInt(key, value)
+                            is Long -> editor.putLong(key, value)
+                            is Float -> editor.putFloat(key, value)
+                            is Set<*> -> editor.putStringSet(
+                                key,
+                                value.map {
+                                    it as? String ?: throw IllegalArgumentException("A synced preference set contains a non-string value.")
+                                }.toMutableSet()
+                            )
+                            else -> throw IllegalArgumentException("A synced preference has an unsupported value type.")
+                        }
+                    }
+                    initialized = true
+                    conflictPaused = false
+                    lastCloudData = cloudBaseline
+                    retryAttempt = 0
+                    localDirty = localSnapshot() != cloudBaseline
+                    editor.apply()
+                    if (!readyNotified) {
+                        readyNotified = true
+                        Log.i(TAG, "Cloud account sync is ready.")
+                        onReady()
+                    }
+                    onRemoteDataApplied()
+                    if (localDirty) queueUpload(0)
+                    pendingRemoteSnapshot?.also {
+                        pendingRemoteSnapshot = null
+                        handleServerSnapshot(it)
+                    }
+                } catch (error: Exception) {
+                    conflictPaused = true
+                    reportError(error)
+                    handler.postDelayed({
+                        if (!closed) {
+                            conflictPaused = false
+                            applyCloudData(cloudData, cloudBaseline)
+                        }
+                    }, nextRetryDelay())
+                }
+            }
+            .addOnFailureListener { error ->
+                remoteApplyInProgress = false
+                conflictPaused = true
+                reportError(error)
+                handler.postDelayed({
+                    if (!closed) {
+                        conflictPaused = false
+                        applyCloudData(cloudData, cloudBaseline)
+                    }
+                }, nextRetryDelay())
+            }
+    }
+
+    private fun uploadLatest() {
+        if (closed || !initialized || conflictPaused || !localDirty || uploadInProgress) return
+        uploadInProgress = true
+        val uploadTask = try {
+            syncFiles.uploadSnapshot(account.all)
+        } catch (error: Exception) {
+            uploadInProgress = false
+            localDirty = true
+            reportError(error)
+            scheduleUploadRetry()
+            return
+        }
+        uploadTask
+            .addOnSuccessListener { data ->
+                if (closed) {
+                    uploadInProgress = false
+                    return@addOnSuccessListener
+                }
+                if (data == lastCloudData) {
+                    uploadInProgress = false
+                    localDirty = false
+                    return@addOnSuccessListener
+                }
+                document.set(cloudDocument(data))
+                    .addOnSuccessListener {
+                        uploadInProgress = false
+                        retryAttempt = 0
+                        lastCloudData = data
+                        val current = try {
+                            localSnapshot()
+                        } catch (error: Exception) {
+                            reportError(error)
+                            return@addOnSuccessListener
+                        }
+                        localDirty = current != data
+                        if (localDirty) queueUpload(0)
+                    }
+                    .addOnFailureListener { error ->
+                        uploadInProgress = false
+                        localDirty = true
+                        reportError(error)
+                        scheduleUploadRetry()
+                    }
+            }
+            .addOnFailureListener { error ->
+                uploadInProgress = false
+                localDirty = true
+                reportError(error)
+                scheduleUploadRetry()
+            }
+    }
+
+    private fun queueUpload(delayMillis: Long = 750L) {
+        if (closed) return
+        handler.removeCallbacks(uploadRunnable)
+        handler.postDelayed(uploadRunnable, delayMillis)
+    }
+
+    private fun scheduleBootstrapRetry() {
+        if (closed || conflictPaused) return
+        handler.removeCallbacks(bootstrapRetryRunnable)
+        handler.postDelayed(bootstrapRetryRunnable, nextRetryDelay())
+    }
+
+    private fun scheduleUploadRetry() {
+        if (closed) return
+        handler.removeCallbacks(uploadRetryRunnable)
+        handler.postDelayed(uploadRetryRunnable, nextRetryDelay())
+    }
+
+    private fun nextRetryDelay(): Long {
+        val delay = (1_000L shl retryAttempt.coerceAtMost(6)).coerceAtMost(60_000L)
+        retryAttempt++
+        return delay
+    }
+
+    private fun localSnapshot(): Map<String, Any> = syncFiles.localSnapshot(account.all)
+
+    private fun cloudDocument(data: Map<String, Any>): Map<String, Any> = mapOf(
+        "schemaVersion" to SCHEMA_VERSION.toLong(),
+        "data" to FirestoreSyncCodec.encode(data),
+        "updatedAt" to FieldValue.serverTimestamp(),
+        "updatedBy" to deviceId
+    )
+
+    private fun readCloudData(snapshot: DocumentSnapshot): Map<String, Any> {
+        if (snapshot.getLong("schemaVersion")?.toInt() != SCHEMA_VERSION) {
+            throw IllegalArgumentException("The cloud account uses an unsupported sync format.")
+        }
+        return FirestoreSyncCodec.decode(snapshot.get("data"))
+    }
+
+    private fun reportError(error: Exception) {
+        val message = error.localizedMessage ?: error.javaClass.simpleName
+        Log.e(TAG, "Cloud account sync failed: $message", error)
+        val now = System.currentTimeMillis()
+        if (message != lastErrorText || now - lastErrorAt >= ERROR_REPORT_INTERVAL_MS) {
+            lastErrorText = message
+            lastErrorAt = now
+            onError(error)
+        }
+    }
+
+    fun deleteRemoteData(onComplete: (Exception?) -> Unit) {
+        close(flushPendingData = false)
+        firestore.waitForPendingWrites()
+            .continueWithTask { task ->
+                if (!task.isSuccessful) {
+                    throw task.exception ?: IllegalStateException("Could not finish pending cloud writes.")
+                }
+                document.delete()
+            }
+            .addOnCompleteListener { task -> onComplete(task.exception) }
+    }
+
+    override fun close() = close(flushPendingData = true)
+
+    private fun close(flushPendingData: Boolean) {
+        if (closed) return
+        if (flushPendingData && initialized && !conflictPaused) {
+            try {
+                syncFiles.uploadSnapshot(account.all)
+                    .addOnSuccessListener { data ->
+                        if (data != lastCloudData) {
+                            document.set(cloudDocument(data))
+                                .addOnFailureListener(::reportError)
+                        }
+                    }
+                    .addOnFailureListener(::reportError)
+            } catch (error: Exception) {
+                reportError(error)
+            }
+        }
+        closed = true
+        if (started) account.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        snapshotListener?.remove()
+        snapshotListener = null
+        handler.removeCallbacks(uploadRunnable)
+        handler.removeCallbacks(bootstrapRetryRunnable)
+        handler.removeCallbacks(uploadRetryRunnable)
+    }
+
+    private companion object {
+        const val TAG = "MaktabiSync"
+        const val SCHEMA_VERSION = 1
+        const val ERROR_REPORT_INTERVAL_MS = 30_000L
+    }
+}

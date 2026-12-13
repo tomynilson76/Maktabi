@@ -1,54 +1,85 @@
 package com.maktabi.app
 
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val recoursDeadline = intent.getLongExtra("recoursDeadline", 0L)
-        if (recoursDeadline > 0L) {
-            val now = System.currentTimeMillis()
-            if (now > recoursDeadline) {
-                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-                val pending = PendingIntent.getBroadcast(context, 991, Intent(context, ReminderReceiver::class.java).setAction("maktabi.recours"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                alarmManager.cancel(pending)
-                return
-            }
-            if (now < recoursDeadline - 24L * 60 * 60 * 1000) return
-        }
-        val channelId = "hearing_reminders"
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(NotificationChannel(channelId, "Rappels d'audience", NotificationManager.IMPORTANCE_HIGH))
+        val channelId = "maktabi_reminders"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    channelId,
+                    context.getString(R.string.app_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+            )
         }
-        val openApp = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val number = intent.getStringExtra("caseNumber").orEmpty()
-        val client = intent.getStringExtra("client").orEmpty()
-        val notification = android.app.Notification.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle("Audience / جلسة")
-            .setContentText("$number · $client")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+
+        val title = intent.getStringExtra("notificationTitle")
+            ?: context.getString(R.string.app_name)
+        val text = intent.getStringExtra("notificationText")
+            ?: intent.getStringExtra("reminderText")
+            ?: intent.getStringExtra("caseNumber")
+            ?: title
+        val notificationId = intent.getIntExtra("notificationId", title.hashCode())
+        val openAppIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        val contentIntent = openAppIntent?.let {
+            PendingIntent.getActivity(
+                context,
+                notificationId,
+                it,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+        val notification = Notification.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setPriority(Notification.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setContentIntent(openApp)
-            .setPriority(android.app.Notification.PRIORITY_HIGH)
+            .apply { contentIntent?.let(::setContentIntent) }
             .build()
-        val reminderText = intent.getStringExtra("reminderText")
-        if (!reminderText.isNullOrBlank()) {
-            val reminderNotification = android.app.Notification.Builder(context, channelId)
-                .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setContentTitle("Rappel / تذكير")
-                .setContentText(reminderText)
-                .setAutoCancel(true)
-                .setContentIntent(openApp)
-                .setPriority(android.app.Notification.PRIORITY_HIGH)
-                .build()
-            manager.notify(intent.getIntExtra("reminderId", reminderText.hashCode()), reminderNotification)
+        manager.notify(notificationId, notification)
+
+        val repeatMillis = intent.getLongExtra("repeatMillis", 0L)
+        if (repeatMillis <= 0L) return
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val repeatIntent = Intent(context, ReminderReceiver::class.java).apply {
+            action = intent.action
+            data = intent.data
+            putExtras(intent)
+        }
+        val requestCode = intent.getIntExtra("repeatRequestCode", notificationId)
+        val repeatPendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            repeatIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val nextAlarm = System.currentTimeMillis() + repeatMillis
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmManager.canScheduleExactAlarms()) {
+            try {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAlarm, repeatPendingIntent)
+            } catch (_: SecurityException) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAlarm, repeatPendingIntent)
+            }
         } else {
-            manager.notify(number.hashCode(), notification)
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAlarm, repeatPendingIntent)
         }
     }
 }
