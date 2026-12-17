@@ -6474,9 +6474,13 @@ class MainActivity : Activity() {
     }
 
     private fun styleDateTimePickerDialog(dialog: AlertDialog) {
+        val displayMetrics = resources.displayMetrics
+        val popupWidth = minOf(dp(360), displayMetrics.widthPixels - dp(32))
+        val popupHeight = minOf(dp(560), displayMetrics.heightPixels - dp(64))
         dialog.window?.apply {
             setBackgroundDrawable(roundedPopupSurface(popupGreen))
             setGravity(Gravity.CENTER)
+            setLayout(popupWidth, popupHeight)
             decorView.layoutDirection = if (currentLanguage() == LANG_AR) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
         if (dialog is DatePickerDialog) {
