@@ -30,17 +30,67 @@ const val LANG_AR = "ar"
 fun Context.currentLanguage(): String =
     if (getSharedPreferences("maktabi_prefs", MODE_PRIVATE).getString("language", LANG_AR) == LANG_FR) LANG_FR else LANG_AR
 
-/** Fixed Premium palette used throughout the app. */
-val ink = Color.BLACK
-val muted = Color.BLACK
-val paper = Color.rgb(13, 17, 23)
-val gold = Color.rgb(46, 160, 67)
-val green = Color.rgb(88, 166, 255)
-val pageGreen = Color.rgb(13, 17, 23)
-val popupGreen = Color.rgb(22, 27, 34)
-val menuGreen = Color.rgb(33, 38, 45)
-val bottomGreen = Color.rgb(48, 54, 61)
-val inputGreen = Color.rgb(13, 17, 23)
+var maktabiDarkMode = false
+    private set
+
+var ink = Color.rgb(23, 33, 43)
+    private set
+var muted = Color.rgb(102, 114, 125)
+    private set
+var paper = Color.rgb(247, 248, 246)
+    private set
+var gold = Color.rgb(197, 139, 42)
+    private set
+var green = Color.rgb(36, 115, 93)
+    private set
+var pageGreen = Color.rgb(247, 248, 246)
+    private set
+var popupGreen = Color.WHITE
+    private set
+var menuGreen = Color.rgb(240, 242, 239)
+    private set
+var bottomGreen = Color.rgb(36, 115, 93)
+    private set
+var inputGreen = Color.rgb(239, 244, 240)
+    private set
+
+fun setMaktabiDarkMode(enabled: Boolean) {
+    maktabiDarkMode = enabled
+    if (enabled) {
+        ink = Color.rgb(230, 237, 243)
+        muted = Color.rgb(157, 167, 177)
+        paper = Color.rgb(13, 17, 23)
+        gold = Color.rgb(227, 179, 65)
+        green = Color.rgb(88, 166, 255)
+        pageGreen = Color.rgb(13, 17, 23)
+        popupGreen = Color.rgb(22, 27, 34)
+        menuGreen = Color.rgb(33, 38, 45)
+        bottomGreen = Color.rgb(48, 54, 61)
+        inputGreen = Color.rgb(13, 17, 23)
+    } else {
+        ink = Color.rgb(23, 33, 43)
+        muted = Color.rgb(102, 114, 125)
+        paper = Color.rgb(247, 248, 246)
+        gold = Color.rgb(197, 139, 42)
+        green = Color.rgb(36, 115, 93)
+        pageGreen = Color.rgb(247, 248, 246)
+        popupGreen = Color.WHITE
+        menuGreen = Color.rgb(240, 242, 239)
+        bottomGreen = Color.rgb(36, 115, 93)
+        inputGreen = Color.rgb(239, 244, 240)
+    }
+}
+
+fun themedSurfaceColor(color: Int): Int {
+    if (!maktabiDarkMode) return color
+    val hsv = FloatArray(3)
+    Color.colorToHSV(color, hsv)
+    if (hsv[1] < 0.25f) {
+        if (hsv[2] > 0.9f) return popupGreen
+        if (hsv[2] > 0.72f) return inputGreen
+    }
+    return color
+}
 
 fun Context.accentColor(): Int = gold
 
@@ -58,7 +108,7 @@ fun Context.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 fun Context.dp(value: Float) = (value * resources.displayMetrics.density).toInt()
 
 fun Context.roundedSurface(color: Int): GradientDrawable = GradientDrawable().apply {
-    setColor(color)
+    setColor(themedSurfaceColor(color))
     cornerRadius = dp(12).toFloat()
 }
 

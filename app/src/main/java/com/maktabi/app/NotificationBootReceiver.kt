@@ -23,7 +23,11 @@ class NotificationBootReceiver : BroadcastReceiver() {
         for (index in 0 until alarms.length()) {
             val alarm = alarms.getJSONObject(index)
             val identity = alarm.getString("identity")
-            val repeatMillis = alarm.optLong("repeatMillis").coerceAtLeast(0L)
+            val repeatMillis = if (identity.startsWith("activity-reminder:")) {
+                0L
+            } else {
+                alarm.optLong("repeatMillis").coerceAtLeast(0L)
+            }
             var triggerTime = alarm.getLong("triggerTime")
             if (triggerTime <= now && repeatMillis > 0L) {
                 val missedIntervals = (now - triggerTime) / repeatMillis + 1L

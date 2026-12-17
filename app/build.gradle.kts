@@ -1,8 +1,31 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.gms.google-services")
 }
+
+val releaseSigningFile = File(
+    System.getProperty("user.home"),
+    ".android/maktabi-release.properties"
+)
+val releaseSigningProperties = Properties().apply {
+    if (releaseSigningFile.isFile) {
+        releaseSigningFile.inputStream().use { load(it) }
+    }
+}
+val releaseStoreFile = releaseSigningProperties.getProperty("storeFile").orEmpty()
+val releaseStorePassword = releaseSigningProperties.getProperty("storePassword").orEmpty()
+val releaseKeyAlias = releaseSigningProperties.getProperty("keyAlias").orEmpty()
+val releaseKeyPassword = releaseSigningProperties.getProperty("keyPassword").orEmpty()
+val hasReleaseSigning = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+).all(String::isNotBlank)
 
 dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
@@ -22,10 +45,29 @@ android {
         applicationId = "com.maktabi1"
         minSdk = 26
         targetSdk = 34
-        versionCode = 38
-        versionName = "3.1"
+        versionCode = 42
+        versionName = "3.7.0"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
 }
 
 kotlin {

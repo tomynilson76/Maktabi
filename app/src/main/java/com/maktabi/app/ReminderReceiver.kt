@@ -10,19 +10,30 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = "maktabi_reminders"
+        val channelId = "maktabi_reminders_v2"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(
                     channelId,
                     context.getString(R.string.app_name),
                     NotificationManager.IMPORTANCE_HIGH
-                )
+                ).apply {
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    enableVibration(true)
+                }
             )
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -56,7 +67,12 @@ class ReminderReceiver : BroadcastReceiver() {
             .build()
         manager.notify(notificationId, notification)
 
-        val repeatMillis = intent.getLongExtra("repeatMillis", 0L)
+        val reminderIdentity = intent.getStringExtra("notificationIdentity").orEmpty()
+        val repeatMillis = if (reminderIdentity.startsWith("activity-reminder:")) {
+            0L
+        } else {
+            intent.getLongExtra("repeatMillis", 0L)
+        }
         if (repeatMillis <= 0L) return
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val repeatIntent = Intent(context, ReminderReceiver::class.java).apply {
