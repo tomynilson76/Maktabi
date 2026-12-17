@@ -2,23 +2,6 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    function isNotificationAdmin() {
-      return request.auth != null && request.auth.token.email == "tomynilso@gmail.com";
-    }
-
-    match /notificationAttachments/{notificationId}/{fileName} {
-      allow read: if request.auth != null;
-      allow create, update: if isNotificationAdmin()
-        && request.resource.size <= 20 * 1024 * 1024
-        && (
-          request.resource.contentType == "application/pdf"
-          || request.resource.contentType == "application/msword"
-          || request.resource.contentType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          || request.resource.contentType.matches("image/.*")
-        );
-      allow delete: if isNotificationAdmin();
-    }
-
     match /maktabiUsers/{userId}/sync_files/{deviceId}/{fileName} {
       allow read: if request.auth != null && request.auth.uid == userId;
       allow create, update: if request.auth != null
