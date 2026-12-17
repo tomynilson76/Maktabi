@@ -9,5 +9,6 @@
     <color name="gold_light">#F6E8C7</color>
     <color name="green">#24735D</color>
     <color name="green_light">#DDEEE8</color>
+    <color name="calendar_selected_day_color">#51A04B</color>
     <color name="line">#E2E6E3</color>
 </resources>

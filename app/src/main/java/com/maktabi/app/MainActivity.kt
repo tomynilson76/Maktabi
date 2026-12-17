@@ -499,6 +499,7 @@ class MainActivity : Activity() {
     private val inAppNotifications = mutableListOf<InAppNotification>()
     private val adminSentNotifications = mutableListOf<InAppNotification>()
     private val adminHiddenNotificationIds = mutableSetOf<String>()
+    private var dashboardNotificationBell: java.lang.ref.WeakReference<FrameLayout>? = null
     private var activeNotificationSendDialog: AlertDialog? = null
     private var lastNotificationOptInSync: Pair<String, Boolean>? = null
 
@@ -1194,7 +1195,7 @@ class MainActivity : Activity() {
 
     private fun refreshNotificationPageIfVisible() {
         when (currentPage) {
-            "dashboard" -> showDashboard()
+            "dashboard" -> dashboardNotificationBell?.get()?.let(::updateNotificationBellIndicator)
             "notifications" -> showNotificationsPage(addToHistory = false)
         }
     }
@@ -4168,8 +4169,9 @@ class MainActivity : Activity() {
                     toast(languageText("Sélectionnez une date valide", "اختر تاريخا صالحا"))
                     return@setOnClickListener
                 }
-                if (caseRecords.any { it.number == value && it.year == newYear }) {
-                    toast(languageText("Ce numéro de dossier existe déjà pour cette année", "رقم الملف موجود مسبقا لهذه السنة"))
+                val duplicate = findCaseWithNumber(value, newYear)
+                if (duplicate != null) {
+                    showDuplicateCaseNumber(duplicate) { dialog.dismiss() }
                     return@setOnClickListener
                 }
                 val clientParties = AppealPartyParser.parse(audience.client, "appellant")
@@ -4570,12 +4572,9 @@ class MainActivity : Activity() {
                     return@setOnClickListener
                 }
                 val newYear = SimpleDateFormat("yyyy", Locale.US).format(parsedDate)
-                if (caseRecords.any {
-                        it.number.trim() == number &&
-                            it.year.trim().takeLast(2) == newYear.takeLast(2)
-                    }
-                ) {
-                    toast(languageText("Ce numéro de dossier existe déjà pour cette année", "رقم الملف موجود مسبقا لهذه السنة"))
+                val duplicate = findCaseWithNumber(number, newYear)
+                if (duplicate != null) {
+                    showDuplicateCaseNumber(duplicate) { dialog.dismiss() }
                     return@setOnClickListener
                 }
                 val currentSource = caseRecords.firstOrNull { caseKey(it) == caseKey(sourceCase) }
@@ -5210,17 +5209,11 @@ class MainActivity : Activity() {
                 .getOrNull()
                 ?.let { calendar.time = it }
         }
-        DatePickerDialog(
-            this,
-            { _, year, month, day ->
-                val selectedDate = "%02d/%02d/%04d".format(Locale.US, day, month + 1, year)
-                date.tag = selectedDate
-                date.text = selectedDate
-            },
-            calendar.get(Calendar.YEAR),
-            calendar.get(Calendar.MONTH),
-            calendar.get(Calendar.DAY_OF_MONTH)
-        ).apply { setOnShowListener { styleTheme2Dialog(this) } }.show()
+        showCourtDatePicker(calendar) { year, month, day ->
+            val selectedDate = "%02d/%02d/%04d".format(Locale.US, day, month + 1, year)
+            date.tag = selectedDate
+            date.text = selectedDate
+        }
     }
 
     private fun showCustomNewRecoursDialog() {
@@ -6193,34 +6186,44 @@ class MainActivity : Activity() {
             useDefaultMargins = false
         }
         var drawCalendarMonth: () -> Unit = {}
+        val calendarHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.calendar_header_background)
+            val previous = TextView(this@MainActivity).apply {
+                text = "‹"
+                gravity = Gravity.CENTER
+                textSize = 32f
+                setTextColor(ink)
+                contentDescription = languageText("Mois précédent", "الشهر السابق")
+                setOnClickListener { shownMonth.add(Calendar.MONTH, -1); drawCalendarMonth() }
+            }
+            val next = TextView(this@MainActivity).apply {
+                text = "›"
+                gravity = Gravity.CENTER
+                textSize = 32f
+                setTextColor(ink)
+                contentDescription = languageText("Mois suivant", "الشهر التالي")
+                setOnClickListener { shownMonth.add(Calendar.MONTH, 1); drawCalendarMonth() }
+            }
+            addView(previous, LinearLayout.LayoutParams(dp(44), dp(48)))
+            addView(monthTitle, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(next, LinearLayout.LayoutParams(dp(44), dp(48)))
+        }
         val calendarPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = exactThemeAsset("calendar_month") ?: roundedSurface(Color.WHITE)
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                val previous = TextView(this@MainActivity).apply {
-                    text = "‹"
-                    gravity = Gravity.CENTER
-                    textSize = 32f
-                    setTextColor(ink)
-                    contentDescription = languageText("Mois précédent", "الشهر السابق")
-                    setOnClickListener { shownMonth.add(Calendar.MONTH, -1); drawCalendarMonth() }
+            setPadding(0, 0, 0, dp(12))
+            background = getDrawable(R.drawable.calendar_background)?.mutate() ?: roundedSurface(Color.WHITE)
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(14).toFloat())
                 }
-                val next = TextView(this@MainActivity).apply {
-                    text = "›"
-                    gravity = Gravity.CENTER
-                    textSize = 32f
-                    setTextColor(ink)
-                    contentDescription = languageText("Mois suivant", "الشهر التالي")
-                    setOnClickListener { shownMonth.add(Calendar.MONTH, 1); drawCalendarMonth() }
-                }
-                addView(previous, LinearLayout.LayoutParams(dp(44), dp(48)))
-                addView(monthTitle, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(next, LinearLayout.LayoutParams(dp(44), dp(48)))
+            }
+            addView(calendarHeader, LinearLayout.LayoutParams(-1, dp(88)))
+            addView(dateGrid, LinearLayout.LayoutParams(-1, dp(300)).apply {
+                setMargins(dp(14), dp(12), dp(14), 0)
             })
-            addView(dateGrid, LinearLayout.LayoutParams(-1, dp(300)))
         }
         drawCalendarMonth = {
             monthTitle.text = languageText(
@@ -6265,9 +6268,7 @@ class MainActivity : Activity() {
                             else -> muted
                         }
                     )
-                    background = if (selected) getDrawable(R.drawable.calendar_selected_day)?.mutate()?.apply {
-                        setTint(green)
-                    } else null
+                    background = if (selected) getDrawable(R.drawable.calendar_selected_day)?.mutate() else null
                     contentDescription = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(date.time)
                     setOnClickListener {
                         selectedDate.timeInMillis = date.timeInMillis
@@ -6478,8 +6479,90 @@ class MainActivity : Activity() {
             setGravity(Gravity.CENTER)
             decorView.layoutDirection = if (currentLanguage() == LANG_AR) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
-        if (dialog is DatePickerDialog) dialog.datePicker.setBackgroundColor(popupGreen)
+        if (dialog is DatePickerDialog) {
+            val datePicker = dialog.datePicker
+            datePicker.setBackgroundResource(R.drawable.calendar_background)
+            datePicker.getChildAt(0)?.setBackgroundColor(Color.TRANSPARENT)
+            val headerId = resources.getIdentifier("date_picker_header", "id", "android")
+            val header = datePicker.findViewById<View>(headerId)
+            header?.setBackgroundResource(R.drawable.calendar_header_background)
+            datePicker.post {
+                header?.let {
+                    val headerBackground = View(this@MainActivity).apply {
+                        setBackgroundResource(R.drawable.calendar_header_background)
+                        isClickable = false
+                        isFocusable = false
+                    }
+                    datePicker.addView(
+                        headerBackground,
+                        0,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            it.height,
+                            Gravity.TOP
+                        )
+                    )
+                }
+                val year = datePicker.year
+                val month = datePicker.month
+                val day = datePicker.dayOfMonth
+                val otherMonth = Calendar.getInstance().apply {
+                    clear()
+                    set(year, month, 1)
+                    add(Calendar.MONTH, 1)
+                    set(Calendar.DAY_OF_MONTH, minOf(day, getActualMaximum(Calendar.DAY_OF_MONTH)))
+                }
+                datePicker.updateDate(
+                    otherMonth.get(Calendar.YEAR),
+                    otherMonth.get(Calendar.MONTH),
+                    otherMonth.get(Calendar.DAY_OF_MONTH)
+                )
+                datePicker.updateDate(year, month, day)
+            }
+            styleCalendarPickerActions(dialog)
+        }
         centerDialogTitle(dialog)
+    }
+
+    private fun styleCalendarPickerActions(dialog: AlertDialog) {
+        val panelId = resources.getIdentifier("buttonPanel", "id", "android")
+        val panel = dialog.findViewById<ViewGroup>(panelId) ?: return
+        panel.setBackgroundResource(R.drawable.calendar_background)
+        val row = (0 until panel.childCount)
+            .mapNotNull { panel.getChildAt(it) as? LinearLayout }
+            .firstOrNull() ?: return
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER
+        row.setBackgroundColor(Color.TRANSPARENT)
+        for (index in 0 until row.childCount) {
+            val child = row.getChildAt(index)
+            if (child !is Button) child.visibility = View.GONE
+        }
+        listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE).forEach { buttonType ->
+            dialog.getButton(buttonType)?.apply {
+                backgroundTintList = null
+                setBackgroundResource(
+                    if (buttonType == AlertDialog.BUTTON_NEGATIVE) {
+                        R.drawable.calendar_cancel_button_background
+                    } else {
+                        R.drawable.calendar_confirm_button_background
+                    }
+                )
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                minWidth = 0
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                (layoutParams as? LinearLayout.LayoutParams)?.let { params ->
+                    params.width = dp(104)
+                    params.height = dp(48)
+                    params.weight = 0f
+                    params.gravity = Gravity.CENTER_VERTICAL
+                    params.setMargins(dp(6), dp(6), dp(6), dp(6))
+                    layoutParams = params
+                }
+            }
+        }
     }
 
     private fun centerDialogTitle(dialog: AlertDialog) {
@@ -6890,6 +6973,13 @@ class MainActivity : Activity() {
                 if (title.second.text.isBlank()) {
                     showTransientMessage("Titre obligatoire", "العنوان إجباري")
                 } else {
+                    val enteredNumber = numberInput.text.toString().trim()
+                    val enteredYear = yearInput.text.toString().trim()
+                    val duplicate = findCaseWithNumber(enteredNumber, enteredYear)
+                    if (duplicate != null) {
+                        showDuplicateCaseNumber(duplicate)
+                        return@createStep
+                    }
                     val activeClientIndexes = clientForms.indices.filter { index -> "${clientForms[index].first.text} ${clientForms[index].last.text}".trim().isNotBlank() }
                     val clients = activeClientIndexes.map { index -> "${clientForms[index].first.text} ${clientForms[index].last.text}".trim() }
                     val existingProfiles = clients.map { clientProfileRecord(it) }
@@ -6917,7 +7007,7 @@ class MainActivity : Activity() {
                     } else selectedAdverseStatus
                     val adverseName = adverseNames.map { "${it.first.text} ${it.second.text}".trim() }.filter { it.isNotBlank() }.joinToString(" || ")
                     val finalType = if (selectedType.startsWith("Autres")) other.second.text.toString().trim() else selectedType
-                    caseRecords.add(CaseRecord(numberInput.text.toString().trim(), yearInput.text.toString().trim(), title.second.text.toString().trim(), clients.joinToString(" || "), phones, adverseName, "", selectedJurisdiction, finalType, birthday = clientDetails[0], father = clientDetails[1], mother = clientDetails[2], adverseFirst = adverseFirst.second.text.toString().trim(), adverseLast = adverseLast.second.text.toString().trim(), adverseStatus = clientStatus, wilaya = selectedWilaya, daira = daira.second.text.toString().trim(), commune = commune.second.text.toString().trim(), articleText = articleInput.text.toString().trim(), clientPosition = clientPositions, adversePosition = adversePosition.second.text.toString().trim(), clientEmail = clientEmails, manualJudgeNames = manualJudgeNames.text.toString().trim()))
+                    caseRecords.add(CaseRecord(enteredNumber, enteredYear, title.second.text.toString().trim(), clients.joinToString(" || "), phones, adverseName, "", selectedJurisdiction, finalType, birthday = clientDetails[0], father = clientDetails[1], mother = clientDetails[2], adverseFirst = adverseFirst.second.text.toString().trim(), adverseLast = adverseLast.second.text.toString().trim(), adverseStatus = clientStatus, wilaya = selectedWilaya, daira = daira.second.text.toString().trim(), commune = commune.second.text.toString().trim(), articleText = articleInput.text.toString().trim(), clientPosition = clientPositions, adversePosition = adversePosition.second.text.toString().trim(), clientEmail = clientEmails, manualJudgeNames = manualJudgeNames.text.toString().trim()))
                     val createdCaseIndex = caseRecords.lastIndex
                     activeClientIndexes.forEachIndexed { clientIndex, formIndex ->
                         val form = clientForms[formIndex]
@@ -7727,6 +7817,7 @@ class MainActivity : Activity() {
     }
 
     private fun notificationBell(): View = FrameLayout(this).apply {
+        dashboardNotificationBell = java.lang.ref.WeakReference(this)
         contentDescription = languageText("Notifications", "الإشعارات")
         isClickable = true
         isFocusable = true
@@ -7745,12 +7836,18 @@ class MainActivity : Activity() {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(-1, -1))
         }
+        updateNotificationBellIndicator(this)
+        setOnClickListener { showNotificationsPage() }
+    }
+
+    private fun updateNotificationBellIndicator(bell: FrameLayout) {
         val currentEmail = firebaseAuth.currentUser?.email
-        if (inAppNotifications.any {
-                !it.isRead && it.recipientEmail.equals(currentEmail, true)
-            }
-        ) {
-            addView(View(this@MainActivity).apply {
+        val hasUnread = inAppNotifications.any {
+            !it.isRead && it.recipientEmail.equals(currentEmail, true)
+        }
+        val hasBadge = bell.childCount > 1
+        if (hasUnread && !hasBadge) {
+            bell.addView(View(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.rgb(38, 166, 91))
@@ -7761,8 +7858,9 @@ class MainActivity : Activity() {
                 leftMargin = dp(8)
                 topMargin = dp(8)
             })
+        } else if (!hasUnread && hasBadge) {
+            bell.removeViewAt(1)
         }
-        setOnClickListener { showNotificationsPage() }
     }
 
     private fun renderComplaintColumn(container: LinearLayout, archived: Boolean, query: String) {
@@ -8102,43 +8200,28 @@ class MainActivity : Activity() {
         runCatching {
             selected.time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(criminalCycleStartDate)!!
         }
-        DatePickerDialog(
-            this,
-            { _, year, month, day ->
-                val newStart = Calendar.getInstance().apply {
-                    set(year, month, day, 0, 0, 0)
+        showCourtDatePicker(selected) { year, month, day ->
+            val newStart = Calendar.getInstance().apply {
+                set(year, month, day, 0, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val startText = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(newStart.time)
+            val ending = Calendar.getInstance().apply {
+                time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(criminalCycleDate(startText, 0, 4))!!
+            }
+            showCourtDatePicker(ending, minimumDate = newStart.timeInMillis) { endYear, endMonth, endDay ->
+                val newEnd = Calendar.getInstance().apply {
+                    set(endYear, endMonth, endDay, 0, 0, 0)
                     set(Calendar.MILLISECOND, 0)
                 }
-                val startText = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(newStart.time)
-                val ending = Calendar.getInstance().apply {
-                    time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(criminalCycleDate(startText, 0, 4))!!
-                }
-                val endDialog = DatePickerDialog(
-                    this,
-                    { _, endYear, endMonth, endDay ->
-                        val newEnd = Calendar.getInstance().apply {
-                            set(endYear, endMonth, endDay, 0, 0, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }
-                        commitCriminalDraftForRangeChange()
-                        criminalCycleStartDate = startText
-                        criminalCycleEndDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(newEnd.time)
-                        resizeCriminalWeeks(days)
-                        saveLocalData()
-                        showUpdatesPage(false)
-                    },
-                    ending.get(Calendar.YEAR),
-                    ending.get(Calendar.MONTH),
-                    ending.get(Calendar.DAY_OF_MONTH)
-                )
-                endDialog.datePicker.minDate = newStart.timeInMillis
-                styleScheduleDatePicker(endDialog)
-                endDialog.show()
-            },
-            selected.get(Calendar.YEAR),
-            selected.get(Calendar.MONTH),
-            selected.get(Calendar.DAY_OF_MONTH)
-        ).apply { styleScheduleDatePicker(this) }.show()
+                commitCriminalDraftForRangeChange()
+                criminalCycleStartDate = startText
+                criminalCycleEndDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(newEnd.time)
+                resizeCriminalWeeks(days)
+                saveLocalData()
+                showUpdatesPage(false)
+            }
+        }
     }
 
     private fun displayCriminalCycleDate(date: String): String =
@@ -8582,21 +8665,15 @@ class MainActivity : Activity() {
         runCatching {
             selected.time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(currentDate)!!
         }
-        DatePickerDialog(
-            this,
-            { _, year, month, day ->
-                val date = Calendar.getInstance().apply {
-                    set(year, month, day, 0, 0, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }
-                val storedDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date.time)
-                dateView.tag = storedDate
-                dateView.text = displayCriminalCycleDate(storedDate)
-            },
-            selected.get(Calendar.YEAR),
-            selected.get(Calendar.MONTH),
-            selected.get(Calendar.DAY_OF_MONTH)
-        ).apply { styleScheduleDatePicker(this) }.show()
+        showCourtDatePicker(selected) { year, month, day ->
+            val date = Calendar.getInstance().apply {
+                set(year, month, day, 0, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val storedDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date.time)
+            dateView.tag = storedDate
+            dateView.text = displayCriminalCycleDate(storedDate)
+        }
     }
 
     private fun snapshotCriminalWeeks(
@@ -11669,7 +11746,7 @@ class MainActivity : Activity() {
             runCatching { SimpleDateFormat("dd/MM/yyyy", Locale.US).apply { isLenient = false }.parse(value) }.getOrNull()
         }
         existingDate?.let { calendar.time = it }
-        DatePickerDialog(this, { _, year, month, day ->
+        showCourtDatePicker(calendar) { year, month, day ->
             val date = "%02d/%02d/%04d".format(day, month + 1, year)
             val reason = styleInput(EditText(this).apply {
                 hint = languageText("Raison", "السبب")
@@ -11693,9 +11770,7 @@ class MainActivity : Activity() {
                 }
             }
             dialog.show()
-        }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).apply {
-            setOnShowListener { styleTheme2Dialog(this) }
-        }.show()
+        }
     }
 
     private fun showRecoursAudienceReminderDialog(audience: RecoursAudience) {
@@ -12015,13 +12090,9 @@ class MainActivity : Activity() {
                 val calendar = Calendar.getInstance().apply {
                     parseDateSafely(text.toString(), "dd/MM/yyyy")?.let { time = it }
                 }
-                DatePickerDialog(
-                    this@MainActivity,
-                    { _, year, month, day -> setText("%02d/%02d/%04d".format(Locale.US, day, month + 1, year)) },
-                    calendar.get(Calendar.YEAR),
-                    calendar.get(Calendar.MONTH),
-                    calendar.get(Calendar.DAY_OF_MONTH)
-                ).apply { setOnShowListener { styleTheme2Dialog(this) } }.show()
+                showCourtDatePicker(calendar) { year, month, day ->
+                    setText("%02d/%02d/%04d".format(Locale.US, day, month + 1, year))
+                }
             }
         })
         val reason = styleInput(EditText(this).apply {
@@ -12072,8 +12143,13 @@ class MainActivity : Activity() {
                     toast(languageText("Sélectionnez une date valide", "اختر تاريخا صالحا"))
                     return@setOnClickListener
                 }
+                if (!isCourtDateAllowed(selectedDate)) return@setOnClickListener
                 if (reason.text.toString().isBlank()) {
                     toast(languageText("Renseignez le texte de délibération", "أدخل نص المداولة"))
+                    return@setOnClickListener
+                }
+                if (caseNumber.text.isBlank() || caseYear.text.isBlank()) {
+                    toast(languageText("Le numéro et l'année du dossier sont obligatoires", "رقم القضية وسنتها إجباريان"))
                     return@setOnClickListener
                 }
                 if (requiresJudgmentMode(record) && judgmentMode.checkedRadioButtonId == -1) {
@@ -12085,11 +12161,27 @@ class MainActivity : Activity() {
                     toast(languageText("Dossier introuvable", "تعذر العثور على الملف"))
                     return@setOnClickListener
                 }
+                val updatedNumber = caseNumber.text.toString().trim()
+                val updatedYear = caseYear.text.toString().trim()
+                val duplicateNumber = findCaseWithNumber(updatedNumber, updatedYear, record)
+                if (duplicateNumber != null) {
+                    showDuplicateCaseNumber(duplicateNumber) { dialog.dismiss() }
+                    return@setOnClickListener
+                }
+                val updatedIndexNumber = repertoireNumber.text.toString().trim()
+                val updatedIndexYear = repertoireYear.text.toString().trim().ifBlank { updatedYear }
+                val duplicateIndex = updatedIndexNumber.takeIf(String::isNotBlank)?.let {
+                    findCaseWithIndex(it, updatedIndexYear, record)
+                }
+                if (duplicateIndex != null) {
+                    showDuplicateCaseIndex(duplicateIndex) { dialog.dismiss() }
+                    return@setOnClickListener
+                }
                 val updatedRecord = record.copy(
-                    number = caseNumber.text.toString().trim(),
-                    year = caseYear.text.toString().trim(),
-                    indexNumber = repertoireNumber.text.toString().trim(),
-                    indexYear = repertoireYear.text.toString().trim(),
+                    number = updatedNumber,
+                    year = updatedYear,
+                    indexNumber = updatedIndexNumber,
+                    indexYear = updatedIndexYear,
                     closedScheduleDate = selectedDate
                 )
                 val updates = caseUpdates.remove(caseKey(record)).orEmpty().toMutableList()
@@ -12162,7 +12254,7 @@ class MainActivity : Activity() {
                 setBackgroundColor(bottomGreen)
                 setOnClickListener {
                     val now = java.util.Calendar.getInstance()
-                    DatePickerDialog(this@MainActivity, { _, year, month, day ->
+                    showCourtDatePicker(now) { year, month, day ->
                         val selectedDate = "%02d/%02d/%04d".format(day, month + 1, year)
                         date.text = selectedDate
                         if (!judgeNamesEdited) {
@@ -12177,28 +12269,52 @@ class MainActivity : Activity() {
                             )
                             updatingJudgeNames = false
                         }
-                    }, now.get(java.util.Calendar.YEAR), now.get(java.util.Calendar.MONTH), now.get(java.util.Calendar.DAY_OF_MONTH)).apply { setOnShowListener { styleTheme2Dialog(this) } }.show()
+                    }
                 }
             })
             addView(date)
             addView(labeledInput("Judge names", "أسماء القضاة الحاضرين", judgeNames), marginParams(0, 6, 0, 0))
         }
-        showTheme2Dialog(PopupDialogBuilder(this).setTitle(languageText("Clôturer le dossier", "غلق الملف")).setView(form)
+        val closeDialog = PopupDialogBuilder(this).setTitle(languageText("Clôturer le dossier", "غلق الملف")).setView(form)
             .setNegativeButton(languageText("Annuler", "إلغاء"), null)
-            .setPositiveButton(languageText("Enregistrer", "حفظ")) { _, _ ->
+            .setPositiveButton(languageText("Enregistrer", "حفظ"), null)
+            .create()
+        closeDialog.setOnShowListener {
+            styleTheme2Dialog(closeDialog)
+            closeDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val deliberationDate = date.text.toString().trim()
+                if (parseDateSafely(deliberationDate, "dd/MM/yyyy") == null) {
+                    toast(languageText("Sélectionnez une date valide", "اختر تاريخا صالحا"))
+                    return@setOnClickListener
+                }
+                if (!isCourtDateAllowed(deliberationDate)) return@setOnClickListener
+                val enteredIndex = indexNumber.text.toString().trim()
+                val enteredIndexYear = indexYear.text.toString().trim().ifBlank { record.year }
+                val duplicateIndex = enteredIndex.takeIf(String::isNotBlank)?.let {
+                    findCaseWithIndex(it, enteredIndexYear, record)
+                }
+                if (duplicateIndex != null) {
+                    showDuplicateCaseIndex(duplicateIndex) { closeDialog.dismiss() }
+                    return@setOnClickListener
+                }
+                val index = caseRecords.indexOfFirst { caseKey(it) == caseKey(record) }
+                if (index < 0) {
+                    toast(languageText("Dossier introuvable", "تعذر العثور على الملف"))
+                    closeDialog.dismiss()
+                    return@setOnClickListener
+                }
                 val updates = caseUpdates.getOrPut(caseKey(record)) { mutableListOf() }
                 updates.removeAll(::isDeliberationUpdate)
                 val deliberationStatus = if (requiresJudgmentMode(record)) {
                     deliberationStatusForJudgment(judgmentMode.checkedRadioButtonId == absentModeId)
                 } else languageText("Délibération", "مداولة")
-                updates.add(CaseUpdate(date.text.toString(), deliberationStatus, note.text.toString()))
-                val index = caseRecords.indexOfFirst { it.number == record.number && it.year == record.year }
-                val closingSchedule = getScheduleInfo(record, date.text.toString())
-                if (index >= 0) caseRecords[index] = record.copy(
+                updates.add(CaseUpdate(deliberationDate, deliberationStatus, note.text.toString()))
+                val closingSchedule = getScheduleInfo(record, deliberationDate)
+                caseRecords[index] = record.copy(
                     disposed = true,
-                    indexNumber = indexNumber.text.toString().trim(),
-                    indexYear = indexYear.text.toString().trim(),
-                    closedScheduleDate = date.text.toString(),
+                    indexNumber = enteredIndex,
+                    indexYear = enteredIndexYear,
+                    closedScheduleDate = deliberationDate,
                     closedJudgeNames = judgeNames.text.toString().trim().ifBlank {
                         ScheduleInfoMatcher.judgeNamesForWilaya(record.wilaya, closingSchedule?.judges.orEmpty(), record.manualJudgeNames)
                     },
@@ -12207,9 +12323,12 @@ class MainActivity : Activity() {
                 )
                 saveLocalData()
                 rescheduleNotificationAlarms()
+                closeDialog.dismiss()
                 showCaseDetails(caseRecords[index])
                 showTransientMessage("Dossier clôturé", "تم غلق الملف", success = true)
-            }.create())
+            }
+        }
+        closeDialog.show()
     }
 
     private fun pageWithHeader(content: View): FrameLayout {
@@ -12230,6 +12349,141 @@ class MainActivity : Activity() {
     private fun parseDateSafely(value: String, pattern: String): java.util.Date? = runCatching {
         SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }.parse(value)
     }.getOrNull()
+
+    private fun isCourtDateAllowed(value: String): Boolean {
+        val parsed = parseDateSafely(value, "dd/MM/yyyy") ?: return false
+        val calendar = Calendar.getInstance().apply { time = parsed }
+        if (AlgerianCourtDatePolicy.isWeekend(
+                calendar.get(Calendar.YEAR),
+                calendar.get(Calendar.MONTH),
+                calendar.get(Calendar.DAY_OF_MONTH)
+            )
+        ) {
+            toast(languageText("Pas d'audience ce jour-là", "لا يوجد جلسات في هذا اليوم"))
+            return false
+        }
+        return true
+    }
+
+    private fun showCourtDatePicker(
+        initialDate: Calendar,
+        minimumDate: Long? = null,
+        onSelected: (year: Int, month: Int, day: Int) -> Unit
+    ) {
+        val initial = (initialDate.clone() as Calendar)
+        val picker = DatePickerDialog(
+            this,
+            { _, year, month, day ->
+                if (AlgerianCourtDatePolicy.isWeekend(year, month, day)) {
+                    toast(languageText("Pas d'audience ce jour-là", "لا يوجد جلسات في هذا اليوم"))
+                    val rejectedDate = Calendar.getInstance().apply {
+                        clear()
+                        set(year, month, day)
+                    }
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (!isFinishing && !isDestroyed) {
+                            showCourtDatePicker(rejectedDate, minimumDate, onSelected)
+                        }
+                    }, 180L)
+                } else {
+                    onSelected(year, month, day)
+                }
+            },
+            initial.get(Calendar.YEAR),
+            initial.get(Calendar.MONTH),
+            initial.get(Calendar.DAY_OF_MONTH)
+        )
+        minimumDate?.let { picker.datePicker.minDate = it }
+        picker.setOnShowListener {
+            styleDateTimePickerDialog(picker)
+            picker.getButton(AlertDialog.BUTTON_POSITIVE)?.text = languageText("OK", "موافق")
+            picker.getButton(AlertDialog.BUTTON_NEGATIVE)?.text = languageText("Annuler", "إلغاء")
+        }
+        picker.show()
+    }
+
+    private fun findCaseWithNumber(number: String, year: String, excluding: CaseRecord? = null): CaseRecord? =
+        caseRecords.firstOrNull {
+            it !== excluding &&
+                it.number.trim().equals(number.trim(), ignoreCase = true) &&
+                sameDocketYear(it.year, year)
+        }
+
+    private fun findCaseWithIndex(number: String, year: String, excluding: CaseRecord? = null): CaseRecord? =
+        caseRecords.firstOrNull {
+            val existingYear = it.indexYear.ifBlank { it.year }
+            it !== excluding &&
+                it.indexNumber.isNotBlank() &&
+                it.indexNumber.trim().equals(number.trim(), ignoreCase = true) &&
+                sameDocketYear(existingYear, year)
+        }
+
+    private fun findComplaintWithNumber(number: String, year: String, excluding: ComplaintRecord? = null): ComplaintRecord? =
+        complaintRecords.firstOrNull {
+            it !== excluding &&
+                it.number.trim().equals(number.trim(), ignoreCase = true) &&
+                sameDocketYear(it.year, year)
+        }
+
+    private fun sameDocketYear(first: String, second: String): Boolean {
+        val firstYear = first.trim()
+        val secondYear = second.trim()
+        return firstYear.isNotBlank() && secondYear.isNotBlank() &&
+            (firstYear.equals(secondYear, ignoreCase = true) ||
+                firstYear.takeLast(2).equals(secondYear.takeLast(2), ignoreCase = true))
+    }
+
+    private fun showDuplicateRecordDialog(
+        frenchMessage: String,
+        arabicMessage: String,
+        showRecord: () -> Unit
+    ) {
+        val dialog = PopupDialogBuilder(this)
+            .setTitle(languageText("Déjà enregistré", "موجود مسبقا"))
+            .setMessage(languageText(frenchMessage, arabicMessage))
+            .setNegativeButton(languageText("Fermer", "إغلاق"), null)
+            .setPositiveButton(languageText("Afficher le dossier", "إظهار القضية"), null)
+            .create()
+        dialog.setOnShowListener {
+            styleTheme2Dialog(dialog)
+            centerDialogActions(dialog, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                showRecord()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showDuplicateCaseNumber(record: CaseRecord, closeOwner: () -> Unit = {}) {
+        showDuplicateRecordDialog(
+            "Un dossier existe déjà avec ce numéro.",
+            "هناك قضية بنفس الرقم"
+        ) {
+            closeOwner()
+            showCaseDetails(record)
+        }
+    }
+
+    private fun showDuplicateCaseIndex(record: CaseRecord, closeOwner: () -> Unit = {}) {
+        showDuplicateRecordDialog(
+            "Un dossier existe déjà avec ce répertoire.",
+            "هناك قضية بنفس الفهرس"
+        ) {
+            closeOwner()
+            showCaseDetails(record)
+        }
+    }
+
+    private fun showDuplicateComplaintNumber(record: ComplaintRecord, closeOwner: () -> Unit = {}) {
+        showDuplicateRecordDialog(
+            "Une plainte existe déjà avec ce numéro.",
+            "هناك شكوى بنفس الرقم"
+        ) {
+            closeOwner()
+            showComplaintDetails(record)
+        }
+    }
 
     private fun showEditCase(record: CaseRecord) {
         val clientFirstInputs = mutableListOf<EditText>()
@@ -12438,9 +12692,9 @@ class MainActivity : Activity() {
                     toast(languageText("L'année du dossier est obligatoire", "سنة الملف إجبارية"))
                     return@setOnClickListener
                 }
-                val oldKey = caseKey(record)
-                if (caseRecords.any { caseKey(it) != oldKey && it.number == updatedNumber && it.year == updatedYear }) {
-                    toast(languageText("Un dossier avec ce numéro existe déjà", "يوجد ملف بهذا الرقم بالفعل"))
+                val duplicate = findCaseWithNumber(updatedNumber, updatedYear, record)
+                if (duplicate != null) {
+                    showDuplicateCaseNumber(duplicate) { dialog.dismiss() }
                     return@setOnClickListener
                 }
                 val activeClientIndexes = clientFirstInputs.indices.filter { clientIndex ->
@@ -14088,7 +14342,7 @@ class MainActivity : Activity() {
 
     private fun showUpdateDialog(record: CaseRecord, editIndex: Int? = null) {
         val date = java.util.Calendar.getInstance()
-        val picker = DatePickerDialog(this, { _, year, month, day ->
+        showCourtDatePicker(date) { year, month, day ->
             val dateText = "%02d/%02d/%04d".format(day, month + 1, year)
             val status = editIndex?.let { caseUpdates[caseKey(record)].orEmpty().getOrNull(it)?.status } ?: languageText("Maintenue", "مؤجلة")
             val reasons = arrayOf("لإعلان تأسيس", "جواب الخصم", "جوابنا", "لإرفاق التكليف بالحضور", "لإرفاق ملف الموضوع", "للمرافعة", "في التقرير", "للمداولة", "لسحب التأسيس", "لنفس الغرض", "لسبب آخر")
@@ -14135,9 +14389,7 @@ class MainActivity : Activity() {
                     customDialog.show()
                 } else saveReason(localizedReasons[reasonIndex])
             }.setNegativeButton(languageText("Annuler", "إلغاء"), null).create())
-        }, date.get(java.util.Calendar.YEAR), date.get(java.util.Calendar.MONTH), date.get(java.util.Calendar.DAY_OF_MONTH))
-        picker.setOnShowListener { styleDateTimePickerDialog(picker) }
-        picker.show()
+        }
     }
 
     private fun showMenu(root: FrameLayout) {
@@ -14636,13 +14888,9 @@ class MainActivity : Activity() {
                 selectedCalendar.time = SimpleDateFormat("dd/MM/yyyy", Locale.US)
                     .apply { isLenient = false }.parse(initialDate) ?: selectedCalendar.time
             }
-            DatePickerDialog(
-                this,
-                { _, year, month, day -> onSelected("%02d/%02d/%04d".format(Locale.US, day, month + 1, year)) },
-                selectedCalendar.get(Calendar.YEAR),
-                selectedCalendar.get(Calendar.MONTH),
-                selectedCalendar.get(Calendar.DAY_OF_MONTH)
-            ).apply { setOnShowListener { styleTheme2Dialog(this) } }.show()
+            showCourtDatePicker(selectedCalendar) { year, month, day ->
+                onSelected("%02d/%02d/%04d".format(Locale.US, day, month + 1, year))
+            }
         }
 
         fun dateField(initialDate: String): TextView = label(
@@ -15155,8 +15403,9 @@ class MainActivity : Activity() {
                 toast(languageText("Numéro, année, titre et client obligatoires", "رقم الشكوى والسنة والعنوان والزبون إجبارية"))
                 return null
             }
-            if (complaintRecords.any { it.number == updatedNumber && it.year == updatedYear && complaintKey(it) != complaintKey(complaint) }) {
-                toast(languageText("Une plainte avec ce numéro existe déjà", "توجد شكوى بهذا الرقم بالفعل"))
+            val duplicate = findComplaintWithNumber(updatedNumber, updatedYear, complaint)
+            if (duplicate != null) {
+                showDuplicateComplaintNumber(duplicate) { dialog.dismiss() }
                 return null
             }
             val jurisdiction = (jurisdictionField as LinearLayout).getChildAt(1) as AutoCompleteTextView
@@ -15443,11 +15692,18 @@ class MainActivity : Activity() {
                 if (numberInput.text.isBlank() || yearInput.text.isBlank() || titleInput.text.isBlank() || clients.isEmpty()) {
                     showTransientMessage("Numéro, année, titre et client obligatoires", "رقم الشكوى والسنة والعنوان والزبون إجبارية")
                 } else {
+                    val enteredNumber = numberInput.text.toString().trim()
+                    val enteredYear = yearInput.text.toString().trim()
+                    val duplicate = findComplaintWithNumber(enteredNumber, enteredYear)
+                    if (duplicate != null) {
+                        showDuplicateComplaintNumber(duplicate)
+                        return@createComplaintStep
+                    }
                     val clientDetails = (0 until 3).map { index -> clientForms.map { it.details.getOrNull(index)?.text?.toString()?.trim().orEmpty() }.joinToString(" || ") }
                     val enteredAdverseForms = adverseForms.filter { "${it.first.text} ${it.last.text}".trim().isNotBlank() }
                     val adverseNames = enteredAdverseForms.map { "${it.first.text} ${it.last.text}".trim() }
                     val adverseDetails = (0 until 3).map { index -> enteredAdverseForms.map { it.details.getOrNull(index)?.text?.toString()?.trim().orEmpty() }.joinToString(" || ") }
-                    complaintRecords.add(ComplaintRecord(numberInput.text.toString().trim(), yearInput.text.toString().trim(), titleInput.text.toString().trim(), clients.joinToString(" || "), clientForms.map { it.phone.text.toString().trim() }.joinToString(" || "), adverseNames.joinToString(" || "), "En cours", todayDisplay(), "", selectedJurisdiction, selectedType, clientDetails[0], clientDetails[1], clientDetails[2], adverseDetails[0], adverseDetails[1], adverseDetails[2], selectedWilaya, daira.second.text.toString().trim(), commune.second.text.toString().trim(), articleInput.text.toString().trim(), clientPosition = clientForms.map { it.position.text.toString().trim() }.joinToString(" || "), adversePosition = enteredAdverseForms.map { it.position.text.toString().trim() }.joinToString(" || "), adversePhone = enteredAdverseForms.map { it.phone.text.toString().trim() }.joinToString(" || ")))
+                    complaintRecords.add(ComplaintRecord(enteredNumber, enteredYear, titleInput.text.toString().trim(), clients.joinToString(" || "), clientForms.map { it.phone.text.toString().trim() }.joinToString(" || "), adverseNames.joinToString(" || "), "En cours", todayDisplay(), "", selectedJurisdiction, selectedType, clientDetails[0], clientDetails[1], clientDetails[2], adverseDetails[0], adverseDetails[1], adverseDetails[2], selectedWilaya, daira.second.text.toString().trim(), commune.second.text.toString().trim(), articleInput.text.toString().trim(), clientPosition = clientForms.map { it.position.text.toString().trim() }.joinToString(" || "), adversePosition = enteredAdverseForms.map { it.position.text.toString().trim() }.joinToString(" || "), adversePhone = enteredAdverseForms.map { it.phone.text.toString().trim() }.joinToString(" || ")))
                     saveComplaints()
                     showPlaintesPage()
                     showTransientMessage("Plainte créée", "تم إنشاء الشكوى", success = true)
