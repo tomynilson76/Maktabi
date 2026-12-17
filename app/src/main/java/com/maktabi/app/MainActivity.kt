@@ -108,8 +108,7 @@ class MainActivity : Activity() {
     private data class NotificationAttachmentDraft(
         val name: String,
         val mimeType: String,
-        val uri: Uri,
-        val cacheFile: File? = null
+        val uri: Uri
     )
     private data class InAppNotification(
         val id: String,
@@ -3837,9 +3836,15 @@ class MainActivity : Activity() {
                 marginParams(0, 12, 0, 0)
             )
             addView(
-                actionButton(languageText("Joindre le QR de téléchargement", "إرفاق رمز QR للتنزيل")) {
-                    addBuiltInNotificationQr(attachmentDrafts, attachmentList)
-                },
+                label(
+                    languageText(
+                        "MAKTABI-Download-QR.png is in Downloads; select it here like any image.",
+                        "صورة رمز QR موجودة في التنزيلات؛ اخترها هنا مثل أي صورة."
+                    ),
+                    13,
+                    muted,
+                    false
+                ),
                 marginParams(0, 8, 0, 0)
             )
             addView(attachmentList, marginParams(0, 8, 0, 0))
@@ -3854,7 +3859,6 @@ class MainActivity : Activity() {
         activeNotificationAttachmentList = attachmentList
         activeNotificationSendDialog = dialog
         dialog.setOnDismissListener {
-            attachmentDrafts.forEach { it.cacheFile?.delete() }
             if (activeNotificationSendDialog === dialog) {
                 activeNotificationAttachmentDrafts = null
                 activeNotificationAttachmentList = null
@@ -3891,34 +3895,6 @@ class MainActivity : Activity() {
             centerDialogActions(dialog, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE)
         }
         dialog.show()
-    }
-
-    private fun addBuiltInNotificationQr(
-        drafts: MutableList<NotificationAttachmentDraft>,
-        attachmentList: LinearLayout
-    ) {
-        if (drafts.any { it.name == "MAKTABI-Download-QR.png" }) return
-        if (drafts.size >= 10) {
-            toast(languageText("Maximum 10 pièces jointes", "الحد الأقصى 10 مرفقات"))
-            return
-        }
-        try {
-            val qrFile = File(cacheDir, "notification_download_qr_${java.util.UUID.randomUUID()}.png")
-            assets.open("notifications/MAKTABI-Download-QR.png").use { input ->
-                qrFile.outputStream().use { output -> input.copyTo(output) }
-            }
-            val draft = NotificationAttachmentDraft(
-                "MAKTABI-Download-QR.png",
-                "image/png",
-                Uri.fromFile(qrFile),
-                qrFile
-            )
-            drafts.add(draft)
-            renderNotificationAttachmentDrafts(drafts, attachmentList)
-        } catch (error: Exception) {
-            android.util.Log.e("MaktabiNotifications", "Could not prepare the download QR attachment.", error)
-            toast(languageText("Impossible de préparer le code QR", "تعذر تجهيز رمز QR"))
-        }
     }
 
     private fun addNotificationAttachment(uri: Uri) {
@@ -3999,7 +3975,7 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL
                     addView(label(draft.name, 14, ink, false), LinearLayout.LayoutParams(0, -2, 1f))
                     addView(actionButton(languageText("Retirer", "إزالة")) {
-                        drafts.removeAt(index).cacheFile?.delete()
+                        drafts.removeAt(index)
                         renderNotificationAttachmentDrafts(drafts, container)
                     }, marginWeightParams(8, 0.6f))
                 },
@@ -4061,7 +4037,6 @@ class MainActivity : Activity() {
                     .set(archiveReference, notificationData + ("read" to true))
                     .commit()
                     .addOnSuccessListener {
-                        drafts.forEach { it.cacheFile?.delete() }
                         dialog.dismiss()
                         showTransientMessage("Notification envoyée", "تم إرسال الإشعار", success = true)
                     }
@@ -4072,7 +4047,6 @@ class MainActivity : Activity() {
                                 android.util.Log.e("MaktabiNotifications", "Could not clean up an unused notification attachment.", cleanupError)
                             }
                         }
-                        drafts.forEach { it.cacheFile?.delete() }
                         sendButton.isEnabled = true
                         showNotificationSendError(error)
                     }
