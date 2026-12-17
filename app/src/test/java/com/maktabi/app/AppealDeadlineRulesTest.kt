@@ -39,4 +39,16 @@ class AppealDeadlineRulesTest {
 
         assertEquals("17/06/2026", AppealDeadlineRules.formatDate(deadline!!))
     }
+
+    @Test
+    fun recoursFollowUpDeadlineIsSixtyDaysAfterRegistration() {
+        val deadline = AppealDeadlineRules.followUpDeadline("01/01/2026")
+
+        assertEquals("02/03/2026", AppealDeadlineRules.formatDate(deadline!!))
+    }
+
+    @Test
+    fun recoursFollowUpDeadlineRejectsInvalidRegistrationDates() {
+        assertEquals(null, AppealDeadlineRules.followUpDeadline("31/02/2026"))
+    }
 }

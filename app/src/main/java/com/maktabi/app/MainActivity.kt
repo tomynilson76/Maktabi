@@ -3377,12 +3377,12 @@ class MainActivity : Activity() {
         content.addView(summaryRow(), marginParams(0, 16, 0, 0))
         content.addView(sectionTitle("Prochaines audiences", "الجلسات القادمة"), marginParams(0, 26, 0, 10))
         content.addView(hearingSquares())
+        content.addView(sectionTitle("Audiences passées", "الجلسات السابقة"), marginParams(0, 26, 0, 10))
+        content.addView(pastAudiencesSection())
         content.addView(sectionTitle("Appels", "الاستئنافات"), marginParams(0, 26, 0, 10))
         content.addView(appealSection())
         content.addView(sectionTitle("Recours", "الطعون"), marginParams(0, 26, 0, 10))
         content.addView(recoursSection())
-        content.addView(sectionTitle("Audiences passées", "الجلسات السابقة"), marginParams(0, 26, 0, 10))
-        content.addView(pastAudiencesSection())
         content.addView(sectionTitle("Renvoi des affaires", "رجوع الدعوى"), marginParams(0, 26, 0, 10))
         content.addView(returnCaseSection())
         content.addView(sectionTitle("Plaintes", "الشكاوى"), marginParams(0, 26, 0, 10))
@@ -3985,7 +3985,7 @@ class MainActivity : Activity() {
             setPadding(dp(6), dp(6), dp(6), dp(6))
             applyCardBackground("home_audience", popupGreen)
             elevation = dp(2).toFloat()
-            addView(compactCardText(label(displayCaseNumber(record), 24, ink, true).apply { gravity = Gravity.CENTER }))
+            addView(caseCardNumber(record, 24))
             addView(compactCardText(label(upcomingDate(record), 23, gold, true).apply { gravity = Gravity.CENTER }), marginParams(0, 0, 0, 0))
             addView(label(displayClientName(record.client), 19, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
             addView(label(displayAdverseName(record), 18, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 1, 0, 0))
@@ -4294,21 +4294,8 @@ class MainActivity : Activity() {
         .replace(Regex("\\s+"), " ")
         .trim()
 
-    private fun followUpRecoursDeadline(startDate: String): Long? = runCatching {
-        val parsed = SimpleDateFormat("dd/MM/yyyy", Locale.US).apply { isLenient = false }.parse(startDate) ?: return null
-        Calendar.getInstance().apply {
-            time = parsed
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            add(Calendar.DAY_OF_MONTH, 60)
-            set(Calendar.HOUR_OF_DAY, 23)
-            set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 59)
-            set(Calendar.MILLISECOND, 999)
-        }.timeInMillis
-    }.getOrNull()
+    private fun followUpRecoursDeadline(startDate: String): Long? =
+        AppealDeadlineRules.followUpDeadline(startDate)
 
     private fun followUpRecoursCountdown(audience: RecoursAudience): TextView = TextView(this).apply {
         gravity = Gravity.CENTER
@@ -4354,12 +4341,11 @@ class MainActivity : Activity() {
                     }
                     DeadlinePhase.BEFORE_ALERT -> {
                         text = languageText(
-                            "Échéance le ${SimpleDateFormat("dd/MM/yyyy", Locale.US).format(java.util.Date(deadline))}",
-                            "آخر أجل: ${SimpleDateFormat("dd/MM/yyyy", Locale.US).format(java.util.Date(deadline))}"
+                            "Délai de 60 jours\n${formatCountdown(remaining)}",
+                            "أجل 60 يوما\n${formatCountdown(remaining)}"
                         )
                         background = countdownBackground("countdown_button_reminder", green)
-                        val alertWindowMillis = 10L * 24L * 60L * 60L * 1000L
-                        postDelayed(this, (remaining - alertWindowMillis).coerceAtLeast(1000L))
+                        postDelayed(this, 1000L)
                     }
                 }
                 setTextColor(Color.WHITE)
@@ -4411,7 +4397,7 @@ class MainActivity : Activity() {
                     setPadding(dp(8), dp(8), dp(8), dp(8))
                     applyCardBackground("recours", popupGreen)
                     elevation = dp(2).toFloat()
-                    addView(label(displayCaseNumber(record), 21, ink, true).apply { gravity = Gravity.CENTER })
+                    addView(caseCardNumber(record, 21))
                     addView(label(record.title, 17, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 0))
                     addView(label(displayClientName(record.client), 16, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
                     addView(label(displayAdverseName(record), 15, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
@@ -5448,8 +5434,11 @@ class MainActivity : Activity() {
         }
         prosecutionCheck.visibility = View.VISIBLE
 
+        val registrationDate = if (isAppeal) startingDate else {
+            SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Calendar.getInstance().time)
+        }
         val date = label(
-            startingDate.ifBlank {
+            registrationDate.ifBlank {
                 if (isAppeal) languageText("Choisir la date d'appel", "اختيار تاريخ الاستئناف")
                 else languageText("Choisir la date de recours", "اختيار تاريخ الطعن")
             },
@@ -5460,7 +5449,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(12), dp(10), dp(12))
             background = roundedSurface(inputGreen)
-            tag = startingDate
+            tag = registrationDate
             setOnClickListener { recoursAudienceDatePicker(this) }
         }
         var customPartyContainer: LinearLayout? = null
@@ -5991,7 +5980,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(20), dp(8), dp(20), 0)
             addView(label(record.title, 21, ink, true).apply { gravity = Gravity.CENTER })
-            addView(label(displayCaseNumber(record), 21, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
+            addView(caseCardNumber(record, 21), marginParams(0, 8, 0, 0))
             addView(label(displayClientName(record.client), 27, muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 18, 0, 0))
                 addView(label(displayAdverseName(record), 18, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
             addView(label(time, 20, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 14, 0, 0))
@@ -6345,10 +6334,9 @@ class MainActivity : Activity() {
         setPadding(dp(14), dp(10), dp(14), dp(10))
         background = exactThemeAsset("card_calendar_case") ?: roundedSurface(popupGreen)
         val updates = caseUpdates[caseKey(record)].orEmpty()
-        addView(label("${agendaDate(record)?.let { updates.lastOrNull()?.date ?: record.hearingDate } ?: "Date"} · ${displayCaseNumber(record)}", 16, gold, true).apply { gravity = Gravity.CENTER })
-        if (record.disposed && record.indexNumber.isNotBlank()) {
-            addView(label("Affaire N. ${record.number}/${record.year.takeLast(2)}", 15, muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
-            addView(label("Répertoire N. ${record.indexNumber}/${record.indexYear.ifBlank { record.year }.takeLast(2)}", 15, green, true).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
+        addView(label("${agendaDate(record)?.let { updates.lastOrNull()?.date ?: record.hearingDate } ?: "Date"} · ${record.number}/${record.year.trim().takeLast(2)}", 16, gold, true).apply { gravity = Gravity.CENTER })
+        if (record.indexNumber.isNotBlank()) {
+            addView(label(indexCardNumber(record.indexNumber, record.indexYear, record.year), 13, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
         }
         addView(label(displayClientName(record.client), 16, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
         addView(label(record.title, 15, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
@@ -7374,6 +7362,31 @@ class MainActivity : Activity() {
         }.filter { it.isNotBlank() }.joinToString(" / ")
     }
 
+    private fun caseCardNumber(record: CaseRecord, numberSize: Int): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        addView(compactCardText(label(
+            "${record.number}/${record.year.trim().takeLast(2)}",
+            numberSize,
+            ink,
+            true
+        ).apply { gravity = Gravity.CENTER }))
+        if (record.indexNumber.isNotBlank()) {
+            addView(compactCardText(label(
+                indexCardNumber(record.indexNumber, record.indexYear, record.year),
+                (numberSize - 9).coerceAtLeast(12),
+                muted,
+                false
+            ).apply { gravity = Gravity.CENTER }), marginParams(0, 2, 0, 0))
+        }
+    }
+
+    private fun indexCardNumber(indexNumber: String, indexYear: String, caseYear: String): String {
+        val prefix = if (currentLanguage() == LANG_FR) "R" else "ف"
+        val year = indexYear.ifBlank { caseYear }.trim().takeLast(2)
+        return "$prefix $indexNumber/$year"
+    }
+
     private fun displayCaseNumber(record: CaseRecord): String {
         if (record.disposed && record.indexNumber.isNotBlank()) return "${record.indexNumber}/${record.indexYear.ifBlank { record.year }.trim().takeLast(2)}"
         return "${record.number}/${record.year.trim().takeLast(2)}"
@@ -7470,7 +7483,7 @@ class MainActivity : Activity() {
                 background = themeAsset("card_client_dossier") ?: roundedSurface(popupGreen)
                 elevation = dp(2).toFloat()
                 addView(numberRow(record.number, record.year))
-                if (record.disposed && record.indexNumber.isNotBlank()) addView(numberRow(record.indexNumber, record.indexYear.ifBlank { record.year }, isIndex = true))
+                if (record.indexNumber.isNotBlank()) addView(numberRow(record.indexNumber, record.indexYear.ifBlank { record.year }, isIndex = true))
                 addView(label(displayClientName(record.client), 19, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 addView(label(displayAdverseName(record), 18, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 addView(label(record.title, 19, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
@@ -10856,7 +10869,8 @@ class MainActivity : Activity() {
                 setPadding(dp(18), dp(16), dp(18), dp(16))
                 background = roundedSurface(popupGreen)
                 elevation = dp(2).toFloat()
-                addView(label("${record.title.ifBlank { "Dossier" }} · ${displayCaseNumber(record)}", 20, ink, true).apply { gravity = Gravity.CENTER })
+                addView(label(record.title.ifBlank { "Dossier" }, 20, ink, true).apply { gravity = Gravity.CENTER })
+                addView(caseCardNumber(record, 20), marginParams(0, 4, 0, 0))
                 addView(label(displayClientName(record.client), 18, muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 addView(label(displayAdverseName(record), 18, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 addView(label(upcomingDate(record), 17, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
@@ -10945,7 +10959,7 @@ class MainActivity : Activity() {
                 background = exactThemeAsset("card_case_clients_page") ?: roundedSurface(popupGreen)
                 elevation = dp(2).toFloat()
                 addView(numberRow(record.number, record.year))
-                if (record.disposed && record.indexNumber.isNotBlank()) addView(numberRow(record.indexNumber, record.indexYear.ifBlank { record.year }, isIndex = true), marginParams(0, 6, 0, 0))
+                if (record.indexNumber.isNotBlank()) addView(numberRow(record.indexNumber, record.indexYear.ifBlank { record.year }, isIndex = true), marginParams(0, 6, 0, 0))
                 addView(label(record.title, 21, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 setOnClickListener { openCaseDetails(record) }
             }, marginParams(0, 0, 0, 8))
@@ -11231,7 +11245,7 @@ class MainActivity : Activity() {
                 applyCardBackground(if (archived) "archive_case" else "current_case", popupGreen)
                 elevation = dp(2).toFloat()
                 addView(numberRow(record.number, record.year))
-                if (record.disposed && record.indexNumber.isNotBlank()) addView(numberRow(record.indexNumber, record.indexYear.ifBlank { record.year }, isIndex = true))
+                if (record.indexNumber.isNotBlank()) addView(numberRow(record.indexNumber, record.indexYear.ifBlank { record.year }, isIndex = true))
                 listOf(displayClientName(record.client), displayAdverseName(record), record.title)
                     .filter { it.isNotBlank() }
                     .forEach { value -> addView(label(value, 19, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0)) }
@@ -11268,9 +11282,14 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
         layoutDirection = if (currentLanguage() == LANG_AR) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-        addView(label(if (isIndex) languageText("Répertoire N.", "فهرس رقم") else languageText("Affaire N.", "قضية رقم"), 16, green, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
-        val shownYear = indexYear.ifBlank { year }
-        addView(label("${indexNumber.ifBlank { number }}/${shownYear.trim().takeLast(2)}", 22, green, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (isIndex) {
+            addView(label(indexCardNumber(number, year, ""), 13, muted, false).apply {
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            addView(label(languageText("Affaire N.", "قضية رقم"), 16, green, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(label("${number}/${year.trim().takeLast(2)}", 22, green, true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
     }
 
     private fun complaintNumberRow(complaint: ComplaintRecord): View = LinearLayout(this).apply {
@@ -14083,7 +14102,7 @@ class MainActivity : Activity() {
     private fun hearingSquareContent(record: CaseRecord): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-                addView(compactCardText(label(displayCaseNumber(record), 24, ink, true).apply { gravity = Gravity.CENTER }))
+                addView(caseCardNumber(record, 24))
                 addView(compactCardText(label(upcomingDate(record), 23, gold, true).apply { gravity = Gravity.CENTER }), marginParams(0, 0, 0, 0))
                 addView(label(displayClientName(record.client), 19, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
                 addView(label(displayAdverseName(record), 18, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 1, 0, 0))
