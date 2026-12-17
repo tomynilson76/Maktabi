@@ -4,6 +4,8 @@ import android.animation.ValueAnimator
 import android.animation.LayoutTransition
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -3598,6 +3600,16 @@ class MainActivity : Activity() {
         textView.movementMethod = LinkMovementMethod.getInstance()
         textView.linksClickable = true
         textView.highlightColor = Color.TRANSPARENT
+        textView.setOnLongClickListener {
+            copyTextToClipboard(textView.text.toString())
+            true
+        }
+    }
+
+    private fun copyTextToClipboard(text: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Maktabi", text))
+        toast(languageText("Texte copié", "تم نسخ النص"))
     }
 
     private fun confirmDeleteInAppNotification(notification: InAppNotification) {
@@ -11020,7 +11032,14 @@ class MainActivity : Activity() {
         isFocusable = false
         isClickable = false
         isCursorVisible = false
-        isLongClickable = false
+        setOnLongClickListener {
+            if (text.isNullOrBlank()) {
+                false
+            } else {
+                copyTextToClipboard(text.toString())
+                true
+            }
+        }
         setTextColor(ink)
     })
 
