@@ -6485,7 +6485,11 @@ class MainActivity : Activity() {
             datePicker.getChildAt(0)?.setBackgroundColor(Color.TRANSPARENT)
             val headerId = resources.getIdentifier("date_picker_header", "id", "android")
             val header = datePicker.findViewById<View>(headerId)
-            header?.setBackgroundResource(R.drawable.calendar_header_background)
+            val headerHeight = dp(96)
+            header?.apply {
+                setBackgroundResource(R.drawable.calendar_header_background)
+                layoutParams = layoutParams.apply { height = headerHeight }
+            }
             datePicker.post {
                 header?.let {
                     val headerBackground = View(this@MainActivity).apply {
@@ -6498,7 +6502,7 @@ class MainActivity : Activity() {
                         0,
                         FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
-                            it.height,
+                            headerHeight,
                             Gravity.TOP
                         )
                     )
