@@ -85,6 +85,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import java.io.File
 import java.io.FileInputStream
 import java.text.Normalizer
@@ -100,11 +102,20 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private val firebaseAuth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
     private val firestore: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
+    private val firebaseStorage: FirebaseStorage by lazy { FirebaseStorage.getInstance() }
     private val notificationAdminEmail = "tomynilso@gmail.com"
+    private data class NotificationAttachment(val name: String, val url: String, val mimeType: String)
+    private data class NotificationAttachmentDraft(
+        val name: String,
+        val mimeType: String,
+        val uri: Uri,
+        val cacheFile: File? = null
+    )
     private data class InAppNotification(
         val id: String,
         val title: String,
         val message: String,
+        val attachments: List<NotificationAttachment>,
         val senderEmail: String,
         val recipientEmail: String,
         val sentAt: java.util.Date?,
@@ -499,6 +510,9 @@ class MainActivity : Activity() {
     private val inAppNotifications = mutableListOf<InAppNotification>()
     private val adminSentNotifications = mutableListOf<InAppNotification>()
     private val adminHiddenNotificationIds = mutableSetOf<String>()
+    private var activeNotificationAttachmentDrafts: MutableList<NotificationAttachmentDraft>? = null
+    private var activeNotificationAttachmentList: LinearLayout? = null
+    private var activeNotificationSendDialog: AlertDialog? = null
     private var lastNotificationOptInSync: Pair<String, Boolean>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1184,6 +1198,13 @@ class MainActivity : Activity() {
         id = document.id,
         title = document.getString("title").orEmpty(),
         message = document.getString("message").orEmpty(),
+        attachments = (document.get("attachments") as? List<*>).orEmpty().mapNotNull { item ->
+            val attachment = item as? Map<*, *> ?: return@mapNotNull null
+            val name = attachment["name"] as? String ?: return@mapNotNull null
+            val url = attachment["url"] as? String ?: return@mapNotNull null
+            val mimeType = attachment["mimeType"] as? String ?: "application/octet-stream"
+            NotificationAttachment(name, url, mimeType)
+        },
         senderEmail = document.getString("senderEmail").orEmpty(),
         recipientEmail = document.getString("recipientEmail").orEmpty(),
         sentAt = document.getTimestamp("sentAt")?.toDate(),
@@ -3251,6 +3272,22 @@ class MainActivity : Activity() {
             }
             return
         }
+        if (requestCode == 955) {
+            if (resultCode == RESULT_OK && data != null) {
+                val selectedUris = buildList {
+                    val clipData = data.clipData
+                    if (clipData != null) {
+                        for (index in 0 until clipData.itemCount) {
+                            clipData.getItemAt(index).uri?.let(::add)
+                        }
+                    } else {
+                        data.data?.let(::add)
+                    }
+                }
+                selectedUris.forEach(::addNotificationAttachment)
+            }
+            return
+        }
         if (resultCode == RESULT_OK && data?.data != null) {
             if (requestCode == 951) {
                     try {
@@ -3516,6 +3553,12 @@ class MainActivity : Activity() {
                         val messageView = label(notification.message, 15, ink, false)
                         linkifyNotificationMessage(messageView, notification.message)
                         addView(messageView, marginParams(0, 8, 0, 0))
+                        notification.attachments.forEach { attachment ->
+                            addView(
+                                notificationAttachmentLink(attachment),
+                                marginParams(0, 6, 0, 0)
+                            )
+                        }
                         notification.sentAt?.let {
                             val formatted = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(it)
                             addView(label(formatted, 12, muted, false), marginParams(0, 8, 0, 0))
@@ -3547,16 +3590,23 @@ class MainActivity : Activity() {
     }
 
     private fun showNotificationDetails(notification: InAppNotification) {
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+            val messageView = label(notification.message, 16, ink, false)
+            linkifyNotificationMessage(messageView, notification.message)
+            addView(messageView)
+            notification.attachments.forEach { attachment ->
+                addView(notificationAttachmentLink(attachment), marginParams(0, 10, 0, 0))
+            }
+        }
         val dialog = PopupDialogBuilder(this)
             .setTitle(notification.title)
-            .setMessage(notification.message)
+            .setView(ScrollView(this).apply { addView(details) })
             .setPositiveButton(languageText("Fermer", "إغلاق"), null)
             .create()
         dialog.setOnShowListener {
             styleTheme2Dialog(dialog)
-            dialog.findViewById<TextView>(android.R.id.message)?.let {
-                linkifyNotificationMessage(it, notification.message)
-            }
             centerDialogAction(dialog, AlertDialog.BUTTON_POSITIVE)
         }
         dialog.show()
@@ -3574,6 +3624,26 @@ class MainActivity : Activity() {
                         success = false
                     )
                 }
+        }
+    }
+
+    private fun notificationAttachmentLink(attachment: NotificationAttachment): TextView =
+        label(attachment.name, 15, green, true).apply {
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            contentDescription = languageText(
+                "Open attachment ${attachment.name}",
+                "فتح المرفق ${attachment.name}"
+            )
+            isClickable = true
+            setOnClickListener { openNotificationAttachment(attachment) }
+        }
+
+    private fun openNotificationAttachment(attachment: NotificationAttachment) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(attachment.url)))
+        } catch (error: android.content.ActivityNotFoundException) {
+            android.util.Log.e("MaktabiNotifications", "No app can open notification attachment.", error)
+            toast(languageText("Aucune application ne peut ouvrir ce fichier", "لا يوجد تطبيق لفتح هذا الملف"))
         }
     }
 
@@ -3719,6 +3789,7 @@ class MainActivity : Activity() {
             toast(languageText("Action réservée à l'administrateur", "هذا الإجراء مخصص للمسؤول"))
             return
         }
+        val attachmentDrafts = mutableListOf<NotificationAttachmentDraft>()
         val recipient = styleInput(EditText(this).apply {
             hint = languageText("Email du destinataire", "بريد المستلم")
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
@@ -3737,12 +3808,41 @@ class MainActivity : Activity() {
             minLines = 3
             setText("hello, just an example and a test")
         })
+        val attachmentList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
             addView(recipient)
             addView(title, marginParams(0, 10, 0, 0))
             addView(message, marginParams(0, 10, 0, 0))
+            addView(
+                actionButton(languageText("Joindre des fichiers", "إرفاق ملفات")) {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf(
+                                "application/pdf",
+                                "application/msword",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                "image/*"
+                            )
+                        )
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }, 955)
+                },
+                marginParams(0, 12, 0, 0)
+            )
+            addView(
+                actionButton(languageText("Joindre le QR de téléchargement", "إرفاق رمز QR للتنزيل")) {
+                    addBuiltInNotificationQr(attachmentDrafts, attachmentList)
+                },
+                marginParams(0, 8, 0, 0)
+            )
+            addView(attachmentList, marginParams(0, 8, 0, 0))
         }
         val dialog = PopupDialogBuilder(this)
             .setTitle(languageText("Nouvelle notification", "إشعار جديد"))
@@ -3750,6 +3850,17 @@ class MainActivity : Activity() {
             .setNegativeButton(languageText("Annuler", "إلغاء"), null)
             .setPositiveButton(languageText("Envoyer", "إرسال"), null)
             .create()
+        activeNotificationAttachmentDrafts = attachmentDrafts
+        activeNotificationAttachmentList = attachmentList
+        activeNotificationSendDialog = dialog
+        dialog.setOnDismissListener {
+            attachmentDrafts.forEach { it.cacheFile?.delete() }
+            if (activeNotificationSendDialog === dialog) {
+                activeNotificationAttachmentDrafts = null
+                activeNotificationAttachmentList = null
+                activeNotificationSendDialog = null
+            }
+        }
         dialog.setOnShowListener {
             styleTheme2Dialog(dialog)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -3766,42 +3877,228 @@ class MainActivity : Activity() {
                     else -> {
                         val senderEmail = firebaseAuth.currentUser?.email?.trim()?.lowercase(Locale.ROOT)
                             ?: return@setOnClickListener
-                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-                        val inboxDocument = firestore.collection("inAppNotifications").document()
-                        val archiveDocument = firestore.collection("adminNotificationArchive").document(inboxDocument.id)
-                        val notificationData = mapOf(
-                            "recipientEmail" to recipientEmail,
-                            "title" to notificationTitle,
-                            "message" to notificationMessage,
-                            "senderEmail" to senderEmail,
-                            "sentAt" to FieldValue.serverTimestamp(),
-                            "read" to false,
-                            "readAt" to null
+                        sendInAppNotification(
+                            dialog,
+                            recipientEmail,
+                            notificationTitle,
+                            notificationMessage,
+                            senderEmail,
+                            attachmentDrafts.toList()
                         )
-                        firestore.batch()
-                            .set(inboxDocument, notificationData)
-                            .set(archiveDocument, notificationData + ("read" to true))
-                            .commit()
-                            .addOnSuccessListener {
-                            dialog.dismiss()
-                            showTransientMessage("Notification envoyée", "تم إرسال الإشعار", success = true)
-                        }.addOnFailureListener { error ->
-                            android.util.Log.e("MaktabiNotifications", "Could not send inbox message.", error)
-                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
-                            val needsConsent = error is com.google.firebase.firestore.FirebaseFirestoreException &&
-                                error.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED
-                            showTransientMessage(
-                                if (needsConsent) "Le destinataire doit avoir activé les notifications dans l'application." else "Échec de l'envoi: ${error.localizedMessage ?: "erreur inconnue"}",
-                                if (needsConsent) "يجب على المستلم تفعيل الإشعارات في التطبيق." else "فشل الإرسال: ${error.localizedMessage ?: "خطأ غير معروف"}",
-                                success = false
-                            )
-                        }
                     }
                 }
             }
             centerDialogActions(dialog, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE)
         }
         dialog.show()
+    }
+
+    private fun addBuiltInNotificationQr(
+        drafts: MutableList<NotificationAttachmentDraft>,
+        attachmentList: LinearLayout
+    ) {
+        if (drafts.any { it.name == "MAKTABI-Download-QR.png" }) return
+        if (drafts.size >= 10) {
+            toast(languageText("Maximum 10 pièces jointes", "الحد الأقصى 10 مرفقات"))
+            return
+        }
+        try {
+            val qrFile = File(cacheDir, "notification_download_qr_${java.util.UUID.randomUUID()}.png")
+            assets.open("notifications/MAKTABI-Download-QR.png").use { input ->
+                qrFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            val draft = NotificationAttachmentDraft(
+                "MAKTABI-Download-QR.png",
+                "image/png",
+                Uri.fromFile(qrFile),
+                qrFile
+            )
+            drafts.add(draft)
+            renderNotificationAttachmentDrafts(drafts, attachmentList)
+        } catch (error: Exception) {
+            android.util.Log.e("MaktabiNotifications", "Could not prepare the download QR attachment.", error)
+            toast(languageText("Impossible de préparer le code QR", "تعذر تجهيز رمز QR"))
+        }
+    }
+
+    private fun addNotificationAttachment(uri: Uri) {
+        val drafts = activeNotificationAttachmentDrafts ?: return
+        val attachmentList = activeNotificationAttachmentList ?: return
+        if (drafts.any { it.uri == uri }) return
+        if (drafts.size >= 10) {
+            toast(languageText("Maximum 10 pièces jointes", "الحد الأقصى 10 مرفقات"))
+            return
+        }
+        try {
+            val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                ?.takeIf { it.isNotBlank() }
+                ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                ?: "attachment"
+            val mimeType = notificationAttachmentMimeType(uri, name)
+            if (mimeType == null) {
+                toast(languageText(
+                    "Joignez uniquement des fichiers Word, PDF ou image",
+                    "أرفق ملفات Word أو PDF أو صورا فقط"
+                ))
+                return
+            }
+            val size = contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0).takeIf { it >= 0L } else null }
+            if (size != null && size > 20L * 1024L * 1024L) {
+                toast(languageText("Chaque fichier doit faire au maximum 20 Mo", "يجب ألا يتجاوز حجم الملف 20 ميغابايت"))
+                return
+            }
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // The picker grant remains valid for this foreground send operation.
+            }
+            drafts.add(NotificationAttachmentDraft(name, mimeType, uri))
+            renderNotificationAttachmentDrafts(drafts, attachmentList)
+        } catch (error: Exception) {
+            android.util.Log.e("MaktabiNotifications", "Could not read the selected attachment.", error)
+            toast(languageText(
+                "Impossible de lire ce fichier: ${error.localizedMessage ?: "erreur inconnue"}",
+                "تعذر قراءة الملف: ${error.localizedMessage ?: "خطأ غير معروف"}"
+            ))
+        }
+    }
+
+    private fun notificationAttachmentMimeType(uri: Uri, name: String): String? {
+        val reportedType = contentResolver.getType(uri)?.lowercase(Locale.ROOT)
+        val extensionType = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+            "pdf" -> "application/pdf"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            else -> null
+        }
+        val mimeType = reportedType?.takeIf { it != "application/octet-stream" } ?: extensionType ?: reportedType
+        return mimeType?.takeIf {
+            it == "application/pdf" ||
+                it == "application/msword" ||
+                it == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+                it.startsWith("image/") && it != "image/svg+xml"
+        }
+    }
+
+    private fun renderNotificationAttachmentDrafts(
+        drafts: MutableList<NotificationAttachmentDraft>,
+        container: LinearLayout
+    ) {
+        container.removeAllViews()
+        drafts.forEachIndexed { index, draft ->
+            container.addView(
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(label(draft.name, 14, ink, false), LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(actionButton(languageText("Retirer", "إزالة")) {
+                        drafts.removeAt(index).cacheFile?.delete()
+                        renderNotificationAttachmentDrafts(drafts, container)
+                    }, marginWeightParams(8, 0.6f))
+                },
+                marginParams(0, 4, 0, 0)
+            )
+        }
+    }
+
+    private fun sendInAppNotification(
+        dialog: AlertDialog,
+        recipientEmail: String,
+        notificationTitle: String,
+        notificationMessage: String,
+        senderEmail: String,
+        drafts: List<NotificationAttachmentDraft>
+    ) {
+        val sendButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        sendButton.isEnabled = false
+        val notificationReference = firestore.collection("inAppNotifications").document()
+        val attachmentReferences = drafts.mapIndexed { index, draft ->
+            val safeName = draft.name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100).ifBlank { "attachment" }
+            firebaseStorage.reference.child(
+                "notificationAttachments/${notificationReference.id}/${index}_${java.util.UUID.randomUUID()}_$safeName"
+            )
+        }
+        val uploadTasks = drafts.mapIndexed { index, draft ->
+            val metadata = StorageMetadata.Builder().setContentType(draft.mimeType).build()
+            val upload = attachmentReferences[index].putFile(draft.uri, metadata)
+            upload.continueWithTask { task ->
+                if (!task.isSuccessful) {
+                    throw task.exception ?: java.io.IOException("Attachment upload failed.")
+                }
+                attachmentReferences[index].downloadUrl
+            }
+        }
+        com.google.android.gms.tasks.Tasks.whenAllSuccess<Uri>(uploadTasks)
+            .addOnSuccessListener { downloadUrls ->
+                val attachments = drafts.mapIndexed { index, draft ->
+                    mapOf(
+                        "name" to draft.name,
+                        "url" to downloadUrls[index].toString(),
+                        "mimeType" to draft.mimeType
+                    )
+                }
+                val inboxReference = notificationReference
+                val archiveReference = firestore.collection("adminNotificationArchive").document(inboxReference.id)
+                val notificationData = mapOf(
+                    "recipientEmail" to recipientEmail,
+                    "title" to notificationTitle,
+                    "message" to notificationMessage,
+                    "attachments" to attachments,
+                    "senderEmail" to senderEmail,
+                    "sentAt" to FieldValue.serverTimestamp(),
+                    "read" to false,
+                    "readAt" to null
+                )
+                firestore.batch()
+                    .set(inboxReference, notificationData)
+                    .set(archiveReference, notificationData + ("read" to true))
+                    .commit()
+                    .addOnSuccessListener {
+                        drafts.forEach { it.cacheFile?.delete() }
+                        dialog.dismiss()
+                        showTransientMessage("Notification envoyée", "تم إرسال الإشعار", success = true)
+                    }
+                    .addOnFailureListener { error ->
+                        android.util.Log.e("MaktabiNotifications", "Could not save notification with attachments.", error)
+                        attachmentReferences.forEach { reference ->
+                            reference.delete().addOnFailureListener { cleanupError ->
+                                android.util.Log.e("MaktabiNotifications", "Could not clean up an unused notification attachment.", cleanupError)
+                            }
+                        }
+                        drafts.forEach { it.cacheFile?.delete() }
+                        sendButton.isEnabled = true
+                        showNotificationSendError(error)
+                    }
+            }
+            .addOnFailureListener { error ->
+                android.util.Log.e("MaktabiNotifications", "Could not upload notification attachments.", error)
+                attachmentReferences.forEach { reference ->
+                    reference.delete().addOnFailureListener { cleanupError ->
+                        android.util.Log.e("MaktabiNotifications", "Could not clean up an incomplete notification attachment.", cleanupError)
+                    }
+                }
+                sendButton.isEnabled = true
+                showNotificationSendError(error)
+            }
+    }
+
+    private fun showNotificationSendError(error: Exception) {
+        val needsConsent = error is com.google.firebase.firestore.FirebaseFirestoreException &&
+            error.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED
+        showTransientMessage(
+            if (needsConsent) "Le destinataire doit avoir activé les notifications dans l'application."
+            else "Échec de l'envoi: ${error.localizedMessage ?: "erreur inconnue"}",
+            if (needsConsent) "يجب على المستلم تفعيل الإشعارات في التطبيق."
+            else "فشل الإرسال: ${error.localizedMessage ?: "خطأ غير معروف"}",
+            success = false
+        )
     }
 
     private fun startDashboardLogoAnimation(logo: ImageView) {
