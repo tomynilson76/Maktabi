@@ -1953,11 +1953,14 @@ class MainActivity : Activity() {
         currentPage = "welcome"
         pageHistory.clear()
         val root = FrameLayout(this)
-        val topInset = ((resources.configuration.screenHeightDp - 600) / 2).coerceIn(16, 230)
+        val screenHeightDp = resources.configuration.screenHeightDp
+        val topInset = ((screenHeightDp - 600) / 2).coerceIn(16, 230)
+        val spacingScale = ((screenHeightDp - 400) / 280f).coerceIn(0.3f, 1f)
+        val welcomeGap: (Int) -> Int = { dp((it * spacingScale).toInt()) }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(topInset), dp(28), dp(20))
+            setPadding(dp(28), dp(topInset), dp(28), welcomeGap(20))
             setBackgroundColor(Color.TRANSPARENT)
         }
         val logo = ImageView(this).apply {
@@ -1973,17 +1976,19 @@ class MainActivity : Activity() {
             val email = EditText(this@MainActivity).apply {
                 gravity = Gravity.CENTER
                 hint = languageText("Email", "بريد إلكتروني")
+                setSingleLine(true)
                 setText(if (account.getBoolean("remember", false)) account.getString("email", "") else "") }
             val password = EditText(this@MainActivity).apply {
                 gravity = Gravity.CENTER
                 hint = languageText("Mot de passe", "كلمة المرور");
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setSingleLine(true)
             }
             val remember = CheckBox(this@MainActivity).apply {
                 isChecked = account.getBoolean("remember", false)
                 background = null
             }.applyLanguageDirection()
-            addView(authInput(email), marginParams(0, 20, 0, 0))
+            addView(authInput(email), marginParams(0, welcomeGap(20), 0, 0))
             addView(authInput(password), marginParams(0, 0, 0, 0))
             val rememberContainer = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1998,7 +2003,7 @@ class MainActivity : Activity() {
                     addView(remember)
                 }
             }
-            addView(rememberContainer, marginParams(0, 10, 0, 0))
+            addView(rememberContainer, marginParams(0, welcomeGap(10), 0, 0))
             val forgot = TextView(this@MainActivity).apply { text = languageText("Mot de passe oublié ? Cliquez ici", "نسيت كلمة المرور؟ اضغط هنا"); textSize = 12f; setTextColor(Color.rgb(45, 104, 211)); visibility = View.GONE; gravity = Gravity.CENTER; setOnClickListener { showForgotPassword() } }
             addView(Button(this@MainActivity).apply {
                 text = languageText("Se connecter", "دخول")
@@ -2029,7 +2034,7 @@ class MainActivity : Activity() {
                     }
                 }
             }, LinearLayout.LayoutParams(-1, dp(56)).apply {
-                topMargin = dp(16)
+                topMargin = welcomeGap(16)
             })
             addView(forgot, marginParams(0, 6, 0, 0))
             addView(Button(this@MainActivity).apply {
@@ -2040,13 +2045,13 @@ class MainActivity : Activity() {
                 addTactilePressAnimation()
                 setOnClickListener { showRegistration() }
             }, LinearLayout.LayoutParams(-1, dp(56)).apply{
-                topMargin = dp(10)
+                topMargin = welcomeGap(10)
             })
         }
         welcomeForm = form
         content.addView(form, LinearLayout.LayoutParams(-1, -2).apply {
             gravity = Gravity.CENTER
-            topMargin = dp(8)
+            topMargin = welcomeGap(8)
         })
         val scrollView = ScrollView(this).apply {
             isFillViewport = true
@@ -3951,11 +3956,7 @@ class MainActivity : Activity() {
         contentDescription = languageText("Show case information", "عرض معلومات الملف")
         isClickable = true
         isFocusable = true
-        addView(ImageView(this@MainActivity).apply {
-            setImageDrawable(exactThemeAsset("button_mise_a_jour"))
-            scaleType = ImageView.ScaleType.FIT_XY
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(-1, -1))
+        setBackgroundResource(R.drawable.calendar_selected_day)
         addView(TextView(this@MainActivity).apply {
             text = "i"
             textSize = 14f
