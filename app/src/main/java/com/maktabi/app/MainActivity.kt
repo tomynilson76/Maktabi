@@ -6874,9 +6874,11 @@ class MainActivity : Activity() {
         data class ClientForm(val first: AutoCompleteTextView, val last: AutoCompleteTextView, val position: AutoCompleteTextView, val details: List<EditText>, val phones: MutableList<EditText>, val email: EditText)
         val clientForms = mutableListOf<ClientForm>()
         val clientsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val clientSuggestions = allClientNames()
         fun addClientForm() {
             val first = suggestedInput("Prénom", "الاسم")
             val last = suggestedInput("Nom", "اللقب")
+            bindClientNameInputs(first.second, last.second, clientSuggestions)
             val row = nameFieldsRow(first.first, last.first)
             val position = positionField(false)
             val details = additionalClientDetailsSection()
@@ -6898,6 +6900,7 @@ class MainActivity : Activity() {
 
         val adverseFirst = suggestedInput("Prénom adverse", "اسم الخصم")
         val adverseLast = suggestedInput("Nom adverse", "لقب الخصم")
+        bindClientNameInputs(adverseFirst.second, adverseLast.second, clientSuggestions)
         val adversePosition = positionField(false)
         val adverseNames = mutableListOf(adverseFirst.second to adverseLast.second)
         val adverseDetails = additionalClientDetailsSection()
@@ -6917,6 +6920,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     val first = suggestedInput("Prénom adverse", "اسم الخصم")
                     val last = suggestedInput("Nom adverse", "لقب الخصم")
+                    bindClientNameInputs(first.second, last.second, clientSuggestions)
                     adverseNames.add(first.second to last.second)
                     adverseNamesContainer.addView(nameFieldsRow(first.first, last.first), marginParams(0, 8, 0, 0))
                 }
@@ -7121,10 +7125,33 @@ class MainActivity : Activity() {
             textSize = 15f
             background = roundedSurface(inputGreen)
             setPadding(dp(12), dp(4), dp(12), dp(4))
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, caseRecords.map { it.client }.filter { it.isNotBlank() }.distinct()))
-            threshold = 0
         }
         return Pair(input, input)
+    }
+
+    private fun bindClientNameInputs(
+        firstNameInput: AutoCompleteTextView,
+        lastNameInput: AutoCompleteTextView,
+        clientNames: List<String> = allClientNames()
+    ) {
+        val suggestions = clientNames.map(String::trim).filter(String::isNotBlank).distinct()
+        listOf(firstNameInput, lastNameInput).forEach { input ->
+            input.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, suggestions))
+            input.threshold = 0
+        }
+
+        fun selectClient(parent: android.widget.AdapterView<*>?, position: Int) {
+            val selectedName = parent?.getItemAtPosition(position)?.toString()?.trim().orEmpty()
+            if (selectedName.isBlank()) return
+            val (firstName, lastName) = splitClientName(selectedName)
+            firstNameInput.setText(firstName, false)
+            lastNameInput.setText(lastName, false)
+            firstNameInput.dismissDropDown()
+            lastNameInput.dismissDropDown()
+        }
+
+        firstNameInput.setOnItemClickListener { parent, _, position, _ -> selectClient(parent, position) }
+        lastNameInput.setOnItemClickListener { parent, _, position, _ -> selectClient(parent, position) }
     }
 
     private fun splitClientName(fullName: String): Pair<String, String> {
@@ -15607,10 +15634,11 @@ class MainActivity : Activity() {
         data class ClientForm(val first: AutoCompleteTextView, val last: AutoCompleteTextView, val position: AutoCompleteTextView, val details: List<EditText>, val phone: EditText)
         val clientForms = mutableListOf<ClientForm>()
         val clientsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val suggestions = caseRecords.flatMap { caseClients(it) }.distinct()
+        val suggestions = allClientNames()
         fun addClientForm() {
             val first = suggestedInput("Prénom", "الاسم")
             val last = suggestedInput("Nom", "اللقب")
+            bindClientNameInputs(first.second, last.second, suggestions)
             val position = positionField(true)
             clientsContainer.addView(nameFieldsRow(first.first, last.first), marginParams(0, 12, 0, 0))
             val details = additionalClientDetailsSection()
@@ -15619,7 +15647,6 @@ class MainActivity : Activity() {
             clientsContainer.addView(details.first, marginParams(0, 8, 0, 0))
             clientsContainer.addView(phone.first, marginParams(0, 8, 0, 0))
             clientForms.add(ClientForm(first.second, last.second, position.second, details.second, phone.second))
-            listOf(first.second, last.second).forEach { it.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, suggestions)); it.threshold = 0 }
         }
         addClientForm()
         val step1 = LinearLayout(this).apply {
@@ -15639,15 +15666,12 @@ class MainActivity : Activity() {
             val position = positionField(true)
             val details = additionalClientDetailsSection()
             val phone = labeledInput("Tel adverse", "هاتف الخصم")
+            bindClientNameInputs(first.second, last.second, suggestions)
             adverseContainer.addView(nameFieldsRow(first.first, last.first), marginParams(0, 12, 0, 0))
             adverseContainer.addView(position.first, marginParams(0, 8, 0, 0))
             adverseContainer.addView(details.first, marginParams(0, 8, 0, 0))
             adverseContainer.addView(phone.first, marginParams(0, 8, 0, 0))
             adverseForms.add(AdverseForm(first.second, last.second, position.second, details.second, phone.second))
-            listOf(first.second, last.second).forEach {
-                it.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, suggestions))
-                it.threshold = 0
-            }
         }
         addAdverseForm()
         val step2 = LinearLayout(this).apply {
