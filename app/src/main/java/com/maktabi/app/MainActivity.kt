@@ -4729,6 +4729,55 @@ class MainActivity : Activity() {
         return jurisdictionProcedure
     }
 
+    private fun canAddAppealFromCase(record: CaseRecord): Boolean =
+        record.disposed && !isReturnRequiredCase(record) &&
+            !record.deadlineArchived && isAppealSourceCase(record) &&
+            deliberationDate(record) != null &&
+            (!isCivilAppealDeadlineCase(record) ||
+                !closedCaseIsAbsentJudgment(record) ||
+                record.notificationDate.isNotBlank())
+
+    private fun canAddRecoursFromCase(record: CaseRecord): Boolean =
+        record.disposed && !isReturnRequiredCase(record) &&
+            !record.deadlineArchived && isRecoursCase(record) &&
+            deliberationDate(record) != null &&
+            (!isCivilAppealDeadlineCase(record) ||
+                !closedCaseIsAbsentJudgment(record) ||
+                record.notificationDate.isNotBlank())
+
+    private fun quickProcedureCaseRecords(): List<CaseRecord> =
+        caseRecords
+            .filter { canAddAppealFromCase(it) || canAddRecoursFromCase(it) }
+            .filterNot { record -> recoursAudiences.any { it.sourceCaseKey == caseKey(record) } }
+            .sortedByDescending { deliberationDate(it).orEmpty() }
+
+    private fun casesMatchingProcedureNumber(value: String): List<CaseRecord> {
+        return caseRecords.filter { record ->
+            val caseYear = record.year.trim().takeLast(2)
+            val indexYear = record.indexYear.ifBlank { record.year }.trim().takeLast(2)
+            ProcedureCaseNumberMatcher.matches(
+                value,
+                listOf(
+                    displayCaseNumber(record),
+                    record.number,
+                    "${record.number}/$caseYear",
+                    record.indexNumber,
+                    "${record.indexNumber}/$indexYear"
+                )
+            )
+        }.distinctBy(::caseKey)
+    }
+
+    private fun linkableSourceCases(audience: RecoursAudience): List<CaseRecord> {
+        if (audience.sourceCaseKey.isNotBlank()) return emptyList()
+        return casesMatchingProcedureNumber(audience.caseNumber).filter { record ->
+            (canAddAppealFromCase(record) || canAddRecoursFromCase(record)) &&
+                recoursAudiences.none {
+                    it.id != audience.id && it.sourceCaseKey == caseKey(record)
+                }
+        }
+    }
+
     private fun isSeparateAppealAudience(audience: RecoursAudience): Boolean {
         if (audience.isAppeal || audience.awaitingSchedule) return true
         val sourceCase = caseRecords.firstOrNull { caseKey(it) == audience.sourceCaseKey } ?: return false
@@ -5229,12 +5278,9 @@ class MainActivity : Activity() {
     }
 
     private fun showCustomNewRecoursDialog() {
-        val caseNumberOptions = caseRecords.map { displayCaseNumber(it) }.distinct()
-        val caseNumber = AutoCompleteTextView(this).apply {
-            hint = languageText("Numéro du dossier", "رقم الملف")
+        val caseNumber = EditText(this).apply {
+            hint = languageText("Numéro du dossier externe", "رقم الملف الخارجي")
             gravity = Gravity.CENTER
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, caseNumberOptions))
-            threshold = 1
         }
         val title = EditText(this).apply { hint = languageText("Titre", "العنوان"); gravity = Gravity.CENTER }
         val clientNames = allClientNames().distinct()
@@ -5257,6 +5303,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
             addView(styleInput(caseNumber), marginParams(0, 0, 0, 8))
+            addView(label(
+                languageText(
+                    "Entrée indépendante, non liée à un dossier enregistré. Pour un dossier existant, ajoutez l'appel ou le recours depuis ses détails.",
+                    "هذا السجل مستقل وغير مرتبط بملف محفوظ. للملف الموجود، أضف الاستئناف أو الطعن من تفاصيله."
+                ),
+                13,
+                muted,
+                false
+            ), marginParams(0, 0, 0, 8))
             addView(styleInput(title), marginParams(0, 0, 0, 8))
             addView(styleInput(client), marginParams(0, 0, 0, 8))
             addView(styleInput(adverse), marginParams(0, 0, 0, 8))
@@ -5267,12 +5322,18 @@ class MainActivity : Activity() {
         val saveButton = wizardActionButton(languageText("Enregistrer", "حفظ"))
         val content = wizardDialogContent(form, centeredDialogActionRow(listOf(cancelButton, saveButton), 148))
         val dialog = PopupDialogBuilder(this)
-            .setTitle(languageText("Nouveau recours", "طعن جديد"))
+            .setTitle(languageText("Recours externe indépendant", "طعن خارجي مستقل"))
             .setView(content)
             .create()
         dialog.setOnShowListener { styleTheme2Dialog(dialog) }
         cancelButton.setOnClickListener { dialog.dismiss() }
         saveButton.setOnClickListener {
+            val matchingCases = casesMatchingProcedureNumber(caseNumber.text.toString())
+            if (matchingCases.isNotEmpty()) {
+                dialog.dismiss()
+                showCaseSelectionForProcedureDialog(matchingCases)
+                return@setOnClickListener
+            }
             if (title.text.isBlank() || client.text.isBlank() || adverse.text.isBlank()) {
                 toast(languageText("Renseignez le titre et les parties", "أدخل العنوان والأطراف"))
                 return@setOnClickListener
@@ -5303,29 +5364,63 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun showCaseSelectionForRecoursDialog(eligible: List<CaseRecord>) {
-        val caseOptions = eligible.map { "${displayCaseNumber(it)} · ${displayChoice(it.jurisdiction)} · ${displayClientName(it.client)}" }
+    private fun showCaseSelectionForProcedureDialog(
+        eligible: List<CaseRecord>,
+        allowStandalone: Boolean = false
+    ) {
+        val caseOptions = eligible.map {
+            "${displayCaseNumber(it)} · ${displayChoice(it.jurisdiction)} · ${displayClientName(it.client)}"
+        }
         var selectedCase: CaseRecord? = null
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
             addView(dropdownField("Dossier", "ملف", caseOptions) { index -> selectedCase = eligible.getOrNull(index) }, marginParams(0, 0, 0, 8))
         }
-        val dialog = PopupDialogBuilder(this)
+        val builder = PopupDialogBuilder(this)
             .setTitle(languageText("Choisir le dossier", "اختر الملف"))
             .setView(form)
-            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+            .setNegativeButton(
+                if (allowStandalone) languageText("Dossier externe", "ملف خارجي")
+                else languageText("Annuler", "إلغاء"),
+                null
+            )
             .setPositiveButton(languageText("Suivant", "التالي"), null)
-            .create()
+        val dialog = builder.create()
         dialog.setOnShowListener {
             styleTheme2Dialog(dialog)
+            if (allowStandalone) {
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                    dialog.dismiss()
+                    showCustomNewRecoursDialog()
+                }
+            }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val target = selectedCase ?: eligible.firstOrNull() ?: run {
+                val target = selectedCase ?: run {
                     toast(languageText("Aucun dossier sélectionné", "لم يتم اختيار ملف"))
                     return@setOnClickListener
                 }
                 dialog.dismiss()
-                showRecoursAudienceDialog(target, true)
+                val linkedAudience = recoursAudiences.firstOrNull {
+                    it.sourceCaseKey == caseKey(target)
+                }
+                if (linkedAudience != null) {
+                    toast(languageText("Une procédure est déjà liée à ce dossier", "يوجد طعن مرتبط بهذا الملف"))
+                    showRecoursAudienceDetailsDialog(linkedAudience)
+                    return@setOnClickListener
+                }
+                val isAppeal = canAddAppealFromCase(target)
+                val canAddProcedure = isAppeal || canAddRecoursFromCase(target)
+                if (!canAddProcedure) {
+                    toast(languageText("Ajoutez la procédure depuis les détails du dossier", "أضف الإجراء من تفاصيل الملف"))
+                    openCaseDetails(target)
+                    return@setOnClickListener
+                }
+                if (recoursDeadline(target)?.let { it <= System.currentTimeMillis() } == true) {
+                    showExpiredDeadlineActions(target)
+                } else {
+                    showRecoursAudienceDialog(target, isAppeal = isAppeal)
+                }
             }
         }
         dialog.show()
@@ -5788,6 +5883,7 @@ class MainActivity : Activity() {
 
     private fun showRecoursAudienceDetailsDialog(audience: RecoursAudience) {
         val sourceCase = caseRecords.firstOrNull { caseKey(it) == audience.sourceCaseKey }
+        val linkableCases = linkableSourceCases(audience)
         val isAppeal = audience.isAppeal
         val clientParties = AppealPartyParser.parse(audience.client, "appellant")
         val adverseParties = AppealPartyParser.parse(audience.adverse, "respondent")
@@ -5863,7 +5959,7 @@ class MainActivity : Activity() {
                 if (location.isNotBlank()) addView(label(location, 15, muted, false), marginParams(0, 5, 0, 0))
             }
         }
-        val dialog = PopupDialogBuilder(this)
+        val builder = PopupDialogBuilder(this)
             .setTitle(
                 if (isAppeal) languageText("Informations de l'appel", "معلومات الاستئناف")
                 else languageText("Informations du recours", "معلومات الطعن")
@@ -5871,9 +5967,16 @@ class MainActivity : Activity() {
             .setView(ScrollView(this).apply { addView(details) })
             .setNegativeButton(languageText("Supprimer", "حذف"), null)
             .setPositiveButton(languageText("Modifier", "تعديل")) { _, _ -> openRecoursDetails(audience) }
-            .create()
+        if (linkableCases.isNotEmpty()) {
+            builder.setNeutralButton(languageText("Link to case", "ربط بملف"), null)
+        }
+        val dialog = builder.create()
         dialog.setOnShowListener {
             styleTheme2Dialog(dialog)
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                dialog.dismiss()
+                showLinkAudienceToCaseSelection(audience, linkableCases)
+            }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
                 setTextColor(Color.rgb(180, 46, 46))
                 setOnClickListener {
@@ -5889,6 +5992,100 @@ class MainActivity : Activity() {
                 }
             }
             centerDialogActions(dialog, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE)
+        }
+        dialog.show()
+    }
+
+    private fun showLinkAudienceToCaseSelection(
+        audience: RecoursAudience,
+        candidates: List<CaseRecord>
+    ) {
+        when (candidates.size) {
+            0 -> toast(languageText("Aucun dossier correspondant", "لا يوجد ملف مطابق"))
+            1 -> confirmStandaloneAudienceLink(audience, candidates.single())
+            else -> {
+                val options = candidates.map {
+                    "${displayCaseNumber(it)} · ${displayChoice(it.jurisdiction)} · ${displayClientName(it.client)}"
+                }
+                val dialog = PopupDialogBuilder(this)
+                    .setTitle(languageText("Choisir le dossier source", "اختر الملف الأصلي"))
+                    .setItems(options.toTypedArray()) { _, index ->
+                        candidates.getOrNull(index)?.let { confirmStandaloneAudienceLink(audience, it) }
+                    }
+                    .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+                    .create()
+                dialog.setOnShowListener { styleTheme2Dialog(dialog) }
+                dialog.show()
+            }
+        }
+    }
+
+    private fun confirmStandaloneAudienceLink(audience: RecoursAudience, sourceCase: CaseRecord) {
+        val startDate = deliberationDate(sourceCase)
+        val procedure = closedCaseDeadlineProcedure(sourceCase)
+        val canRegister = canAddAppealFromCase(sourceCase) || canAddRecoursFromCase(sourceCase)
+        if (startDate.isNullOrBlank() || procedure == null || !canRegister ||
+            recoursAudiences.any {
+                it.id != audience.id && it.sourceCaseKey == caseKey(sourceCase)
+            }
+        ) {
+            toast(languageText("Ce dossier ne peut pas être lié maintenant", "لا يمكن ربط هذا الملف حاليا"))
+            return
+        }
+        val hearingDate = recoursAudienceDate(startDate)
+        if (hearingDate == null) {
+            toast(languageText("Date de délibération invalide", "تاريخ المداولة غير صالح"))
+            return
+        }
+        val isAppeal = procedure == ClosedCaseDeadlineProcedure.APPEAL
+        val message = languageText(
+            "The standalone entry will be kept in the archive. A new linked ${if (isAppeal) "appeal" else "recours"} will use this case's deliberation date ($startDate).",
+            "سيُحفظ السجل المستقل في الأرشيف، ويُنشأ ${if (isAppeal) "استئناف" else "طعن"} مرتبط بهذا الملف بتاريخ المداولة ($startDate)."
+        )
+        val dialog = PopupDialogBuilder(this)
+            .setTitle("${displayCaseNumber(sourceCase)} · ${displayChoice(sourceCase.jurisdiction)}")
+            .setMessage(message)
+            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+            .setPositiveButton(languageText("Link and create", "ربط وإنشاء"), null)
+            .create()
+        dialog.setOnShowListener {
+            styleTheme2Dialog(dialog)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val audienceIndex = recoursAudiences.indexOfFirst { it.id == audience.id }
+                if (audienceIndex < 0 ||
+                    recoursAudiences.any {
+                        it.id != audience.id && it.sourceCaseKey == caseKey(sourceCase)
+                    }
+                ) {
+                    toast(languageText("Le dossier a changé; réessayez", "تغيرت بيانات الملف؛ أعد المحاولة"))
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                recoursAudiences[audienceIndex] = recoursAudiences[audienceIndex].copy(archived = true)
+                recoursAudiences.add(
+                    RecoursAudience(
+                        id = java.util.UUID.randomUUID().toString(),
+                        caseNumber = if (isAppeal) "" else sourceCase.number,
+                        startDate = startDate,
+                        hearingDate = hearingDate,
+                        jurisdiction = if (isAppeal) nextAppealJurisdiction(sourceCase) else nextRecoursJurisdiction(sourceCase),
+                        title = sourceCase.title,
+                        client = sourceCase.client,
+                        adverse = sourceCase.adverse,
+                        adverseFirst = "",
+                        adverseLast = "",
+                        type = sourceCase.type,
+                        sourceCaseKey = caseKey(sourceCase),
+                        awaitingSchedule = isAppeal,
+                        isAppeal = isAppeal,
+                        wilaya = sourceCase.wilaya
+                    )
+                )
+                saveLocalData()
+                rescheduleNotificationAlarms()
+                dialog.dismiss()
+                showDashboard()
+            }
         }
         dialog.show()
     }
@@ -6090,15 +6287,12 @@ class MainActivity : Activity() {
                 setPadding(dp(6), dp(4), dp(6), dp(4))
             }
 
-        val quickRecoursButton = actionButton(languageText("+ Nouveau recours", "+ طعن جديد")) {
-            val eligible = caseRecords
-                .filter(::isEligibleSourceRecoursCase)
-                .filterNot { record -> recoursAudiences.any { it.sourceCaseKey == caseKey(record) } }
-                .sortedByDescending { deliberationDate(it).orEmpty() }
+        val quickRecoursButton = actionButton(languageText("+ Appel ou recours", "+ استئناف أو طعن")) {
+            val eligible = quickProcedureCaseRecords()
             if (eligible.isEmpty()) {
                 showCustomNewRecoursDialog()
             } else {
-                showCaseSelectionForRecoursDialog(eligible)
+                showCaseSelectionForProcedureDialog(eligible, allowStandalone = true)
             }
         }.apply {
             tag = "theme_asset:button_dashboard"
@@ -11628,17 +11822,8 @@ class MainActivity : Activity() {
             root.addView(actionButton(languageText("Ajouter un paiement", "إضافة دفعة")) {
                 showAddPaymentDialog(initialClient = caseClients(record).firstOrNull(), initialCase = record) { showCaseDetails(record) }
             }, LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(8), dp(20), dp(8)) })
-            val canAddAppeal = !isReturnRequiredCase(record) &&
-                !record.deadlineArchived && isAppealSourceCase(record) &&
-                deliberationDate(record) != null &&
-                (!isCivilAppealDeadlineCase(record) ||
-                    !closedCaseIsAbsentJudgment(record) ||
-                    record.notificationDate.isNotBlank())
-            val canAddRecours = !isReturnRequiredCase(record) &&
-                !record.deadlineArchived && isRecoursCase(record) &&
-                (!isCivilAppealDeadlineCase(record) ||
-                    !closedCaseIsAbsentJudgment(record) ||
-                    record.notificationDate.isNotBlank())
+            val canAddAppeal = canAddAppealFromCase(record)
+            val canAddRecours = canAddRecoursFromCase(record)
             if ((canAddAppeal || canAddRecours) && deliberationDate(record) != null) {
                 root.addView(Button(this).apply {
                     text = if (canAddAppeal) {

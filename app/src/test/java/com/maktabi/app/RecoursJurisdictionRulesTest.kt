@@ -45,8 +45,9 @@ class RecoursJurisdictionRulesTest {
     fun routesFirstInstanceCourtsToAppealAndAppealLevelCourtsToRecours() {
         listOf(
             "Tribunal    محكمة",
+            "محكمة إدارية",
             "Tribunal Administratif    محكمة إدارية",
-            "محكمة الجنايات الابتدائية"
+            "محكمة الجنايات الإبتدائية"
         ).forEach { jurisdiction ->
             assertTrue(
                 "$jurisdiction should route to appeals",
@@ -56,6 +57,7 @@ class RecoursJurisdictionRulesTest {
         }
 
         listOf(
+            "مجلس",
             "Cour    مجلس",
             "محكمة إدارية استئنافية",
             "محكمة الجنايات الاستئنافية",
