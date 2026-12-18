@@ -6254,20 +6254,23 @@ class MainActivity : Activity() {
             addView(monthTitle, LinearLayout.LayoutParams(0, -1, 1f))
             addView(next, LinearLayout.LayoutParams(dp(44), dp(48)))
         }
-        val calendarPanel = LinearLayout(this).apply {
+        val calendarPanelContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(12))
-            background = getDrawable(R.drawable.calendar_background)?.mutate() ?: roundedSurface(Color.WHITE)
+            addView(calendarHeader, LinearLayout.LayoutParams(-1, dp(88)))
+            addView(dateGrid, LinearLayout.LayoutParams(-1, dp(36)).apply {
+                setMargins(dp(14), dp(12), dp(14), 0)
+            })
+        }
+        val calendarPanel = FrameLayout(this).apply {
+            addView(calendarPanelContent, FrameLayout.LayoutParams(-1, -2))
+            background = roundedSurface(Color.WHITE)
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: android.graphics.Outline) {
                     outline.setRoundRect(0, 0, view.width, view.height, dp(14).toFloat())
                 }
             }
-            addView(calendarHeader, LinearLayout.LayoutParams(-1, dp(88)))
-            addView(dateGrid, LinearLayout.LayoutParams(-1, dp(36)).apply {
-                setMargins(dp(14), dp(12), dp(14), 0)
-            })
         }
         drawCalendarMonth = {
             monthTitle.text = languageText(
