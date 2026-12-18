@@ -1601,6 +1601,7 @@ class MainActivity : Activity() {
             true
         }
         if (reconciledHearingDates.isNotEmpty()) saveLocalData()
+        ensureClientNumbers()
         refreshCounts()
         rescheduleNotificationAlarms()
     }
@@ -1699,6 +1700,7 @@ class MainActivity : Activity() {
         account.edit()
             .putString("cases", cases.toString())
             .putString("updates", updates.toString())
+            .putString("clientNumbers", clientNumbersJson().toString())
             .putString("recoursAudiences", savedRecoursAudiences.toString())
             .putString("recoursAudienceUpdates", savedRecoursUpdates.toString())
             .putString("recoursAudienceNotes", JSONObject().apply { recoursAudienceNotes.forEach { (id, note) -> put(id, note) } }.toString())
@@ -7317,6 +7319,60 @@ class MainActivity : Activity() {
     private fun allClientNames(): List<String> =
         (caseRecords.flatMap { caseClients(it) } + complaintRecords.flatMap { complaintClients(it) }).distinct()
 
+    private fun normalizedClientNumber(value: String): String? {
+        val digits = value.trim()
+        if (!digits.matches(Regex("\\d{3,5}"))) return null
+        return digits
+    }
+
+    private fun clientNumbersMap(): JSONObject = try {
+        JSONObject(account.getString("clientNumbers", "{}").orEmpty())
+    } catch (_: org.json.JSONException) {
+        JSONObject()
+    }
+
+    private fun clientNumbersJson(): JSONObject {
+        ensureClientNumbers()
+        return clientNumbersMap()
+    }
+
+    private fun ensureClientNumbers() {
+        val map = clientNumbersMap()
+        val used = mutableSetOf<String>()
+        allClientNames().forEach { client ->
+            val existing = normalizedClientNumber(map.optString(client, ""))
+            if (existing != null && existing !in used) {
+                used += existing
+            } else if (existing != null) {
+                map.remove(client)
+            }
+        }
+        allClientNames().forEach { client ->
+            if (normalizedClientNumber(map.optString(client, "")) != null) return@forEach
+            var number = used.size + 1
+            var candidate = "%03d".format(number)
+            while (candidate in used) {
+                number++
+                candidate = "%03d".format(number)
+            }
+            map.put(client, candidate)
+            used += candidate
+        }
+        account.edit().putString("clientNumbers", map.toString()).apply()
+    }
+
+    private fun setClientNumber(oldClient: String, newClient: String, number: String) {
+        val map = clientNumbersMap()
+        map.remove(oldClient)
+        map.put(newClient, number)
+        account.edit().putString("clientNumbers", map.toString()).apply()
+    }
+
+    private fun clientNumberIsAvailable(number: String, excludingClient: String): Boolean =
+        clientNumbersMap().keys().asSequence().none { name ->
+            name != excludingClient && normalizedClientNumber(clientNumbersMap().optString(name, "")) == number
+        }
+
     private fun caseClientDetails(record: CaseRecord, index: Int): Triple<String, String, String> {
         fun value(source: String): String = source.split(" || ").getOrNull(index)?.trim().orEmpty()
         return Triple(value(record.birthday), value(record.father), value(record.mother))
@@ -10928,7 +10984,7 @@ class MainActivity : Activity() {
                 }
         }.forEach { client ->
             container.addView(Button(this).apply {
-                text = displayClientName(client)
+                text = "${clientNumber(client)} · ${displayClientName(client)}"
                 textSize = 25f
                 isAllCaps = false
                 gravity = Gravity.CENTER
@@ -11220,6 +11276,13 @@ class MainActivity : Activity() {
         val sourceDetails = sourceRecord?.let { caseClientDetails(it, clientIndex) }
             ?: sourceComplaint?.let { complaintClientDetails(it, complaintIndex) }
         val nameParts = splitClientName(client)
+        val numberInput = styleInput(EditText(this).apply {
+            setText(clientNumber(client))
+            textSize = 22f
+            hint = languageText("Numéro du client", "رقم الزبون")
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+        })
         val firstNameInput = styleInput(EditText(this).apply {
             setText(nameParts.first)
             textSize = 22f
@@ -11265,6 +11328,7 @@ class MainActivity : Activity() {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
+            addView(numberInput, marginParams(0, 0, 0, 8))
             addView(bilingualLabel("Nom et prénom", "الاسم واللقب", 20, ink, true))
             addView(nameFieldsRow(firstNameInput, lastNameInput), marginParams(0, 8, 0, 0))
             addView(addressInput, marginParams(0, 8, 0, 0))
@@ -11287,6 +11351,15 @@ class MainActivity : Activity() {
                 toast(languageText("Le nom du client est obligatoire", "اسم الزبون إجباري"))
                 return@setOnClickListener
             }
+            val enteredNumber = normalizedClientNumber(numberInput.text.toString())
+            if (enteredNumber == null) {
+                toast(languageText("Le numéro doit contenir entre 3 et 5 chiffres", "رقم الزبون يجب أن يحتوي من 3 إلى 5 أرقام"))
+                return@setOnClickListener
+            }
+            if (!clientNumberIsAvailable(enteredNumber, client)) {
+                toast(languageText("Ce numéro de client est déjà utilisé", "رقم الزبون مستخدم مسبقا"))
+                return@setOnClickListener
+            }
             val newPhone = phoneInputs.map { it.text.toString().trim() }.filter { it.isNotBlank() }.joinToString(" / ")
             val updatedDetails = Triple(
                 clientDetails.second[0].text.toString().trim(),
@@ -11302,6 +11375,7 @@ class MainActivity : Activity() {
                 addressInput.text.toString().trim(),
                 sourceRecord?.adverseStatus
             )
+            setClientNumber(client, newName, enteredNumber)
             saveLocalData()
             saveComplaints()
             dialog.dismiss()
@@ -11342,8 +11416,11 @@ class MainActivity : Activity() {
     }
 
     private fun clientNumber(client: String): String {
-        val clients = allClientNames()
-        return "%03d".format((clients.indexOf(client) + 1).coerceAtLeast(1))
+        ensureClientNumbers()
+        val map = clientNumbersMap()
+        val stored = map.optString(client, "")
+        if (normalizedClientNumber(stored) != null) return normalizedClientNumber(stored)!!
+        return "%03d".format((allClientNames().indexOf(client) + 1).coerceAtLeast(1))
     }
 
     private fun pageContent(french: String, arabic: String): LinearLayout = LinearLayout(this).apply {
