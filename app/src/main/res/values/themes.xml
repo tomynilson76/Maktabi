@@ -7,7 +7,7 @@
         <item name="android:windowAnimationStyle">@style/MaktabiDialogWindowAnimation</item>
         <item name="android:alertDialogTheme">@style/Theme.Maktabi.Popup</item>
         <item name="android:datePickerDialogTheme">@style/Theme.Maktabi.DatePicker</item>
-        <item name="android:timePickerDialogTheme">@style/Theme.Maktabi.Picker</item>
+        <item name="android:timePickerDialogTheme">@style/Theme.Maktabi.TimePicker</item>
         <item name="android:navigationBarColor">@color/paper</item>
         <item name="android:statusBarColor">@color/paper</item>
         <item name="android:windowLightStatusBar">true</item>
@@ -18,7 +18,7 @@
         <item name="android:windowAnimationStyle">@style/MaktabiDialogWindowAnimation</item>
         <item name="android:alertDialogTheme">@style/Theme.Maktabi.Popup</item>
         <item name="android:datePickerDialogTheme">@style/Theme.Maktabi.DatePicker</item>
-        <item name="android:timePickerDialogTheme">@style/Theme.Maktabi.Picker</item>
+        <item name="android:timePickerDialogTheme">@style/Theme.Maktabi.TimePicker</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowFullscreen">true</item>
     </style>
@@ -39,6 +39,9 @@
         <item name="android:backgroundDimEnabled">true</item>
     </style>
     <style name="Theme.Maktabi.DatePicker" parent="Theme.Maktabi.Picker">
+        <item name="android:colorAccent">@color/calendar_selected_day_color</item>
+    </style>
+    <style name="Theme.Maktabi.TimePicker" parent="Theme.Maktabi.Picker">
         <item name="android:colorAccent">@color/calendar_selected_day_color</item>
     </style>
     <style name="MaktabiDialogWindowAnimation">

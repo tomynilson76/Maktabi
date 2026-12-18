@@ -45,8 +45,8 @@ android {
         applicationId = "com.maktabi1"
         minSdk = 26
         targetSdk = 34
-        versionCode = 53
-        versionName = "3.7.11"
+        versionCode = 56
+        versionName = "3.7.14"
     }
 
     signingConfigs {

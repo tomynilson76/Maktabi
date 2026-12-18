@@ -4119,9 +4119,14 @@ class MainActivity : Activity() {
     }
 
     private fun showPendingAppealUpdateDialog(audience: RecoursAudience) {
-        val caseNumber = styleInput(EditText(this).apply {
+        val caseNumberOptions = (caseRecords.map { displayCaseNumber(it) } +
+            recoursAudiences.map { it.caseNumber }.filter { it.isNotBlank() }.distinct())
+            .distinct()
+        val caseNumber = styleInput(AutoCompleteTextView(this).apply {
             hint = languageText("Numéro du dossier en appel", "رقم ملف جهة الاستئناف")
             gravity = Gravity.CENTER
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, caseNumberOptions))
+            threshold = 1
         })
         val hearingDate = label(
             languageText("Choisir la prochaine audience", "اختر تاريخ الجلسة القادمة"),
@@ -4651,7 +4656,13 @@ class MainActivity : Activity() {
                     applyCardBackground("home_complaint", gold)
                     elevation = dp(2).toFloat()
                     addView(label("${complaint.number}/${complaint.year.trim().takeLast(2)}", 20, ink, true).apply { gravity = Gravity.CENTER })
-                    addView(label(complaint.date, 23, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 0))
+                    addView(label(
+                        complaintFilingDate(complaint)
+                            ?: languageText("No filing date", "بدون تاريخ إيداع"),
+                        23,
+                        gold,
+                        true
+                    ).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 0))
                     addView(label(displayClientName(complaint.client), 18, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
                     addView(label(displayComplaintAdverse(complaint.adverse), 17, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
                     addView(label(displayChoice(complaint.jurisdiction), 16, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
@@ -5216,12 +5227,28 @@ class MainActivity : Activity() {
     }
 
     private fun showCustomNewRecoursDialog() {
-        val caseNumber = EditText(this).apply { hint = languageText("Numéro du dossier", "رقم الملف"); gravity = Gravity.CENTER }
+        val caseNumberOptions = caseRecords.map { displayCaseNumber(it) }.distinct()
+        val caseNumber = AutoCompleteTextView(this).apply {
+            hint = languageText("Numéro du dossier", "رقم الملف")
+            gravity = Gravity.CENTER
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, caseNumberOptions))
+            threshold = 1
+        }
         val title = EditText(this).apply { hint = languageText("Titre", "العنوان"); gravity = Gravity.CENTER }
-        val client = EditText(this).apply { hint = languageText("Client", "الزبون"); gravity = Gravity.CENTER }
+        val clientNames = allClientNames().distinct()
+        val client = AutoCompleteTextView(this).apply {
+            hint = languageText("Client", "الزبون")
+            gravity = Gravity.CENTER
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, clientNames))
+            threshold = 1
+        }
         val adverse = EditText(this).apply { hint = languageText("Partie adverse", "الخصم"); gravity = Gravity.CENTER }
         val typeOptions = listOf("مدني", "عقاري", "أحوال شخصية", "اجتماعي", "مخالفات", "جنح", "جنايات", "أحداث", "تجاري", "بحري", "غرفة الاتهام", "غير ذلك")
-        val jurisdictionOptions = listOf("المحكمة العليا", "مجلس الدولة")
+        val jurisdictionOptions = listOf(
+            "Cour    مجلس",
+            "Tribunal criminel d'appel    محكمة الجنايات الاستئنافية",
+            "Cour administrative d'appel    المحكمة الإدارية الاستئنافية"
+        )
         var selectedType = typeOptions.firstOrNull() ?: ""
         var selectedJurisdiction = jurisdictionOptions.firstOrNull() ?: ""
         val form = LinearLayout(this).apply {
@@ -5306,6 +5333,17 @@ class MainActivity : Activity() {
         if (!case.disposed || isReturnRequiredCase(case) || case.deadlineArchived ||
             deliberationDate(case) == null || !isRecoursCase(case)
         ) return false
+        val jurisdiction = normalizeJurisdiction(case.jurisdiction)
+        val isCouncil = jurisdiction.contains("مجلس") && !jurisdiction.contains("مجلس الدولة")
+        val isCriminalAppeal = jurisdiction.contains("محكمة الجنايات الاستئنافية") ||
+            jurisdiction.contains("tribunal criminel d'appel") ||
+            jurisdiction.contains("criminal court of appeal")
+        val isAdministrativeAppeal = jurisdiction.contains("محكمة إدارية استئنافية") ||
+            jurisdiction.contains("محكمة اداریة استئنافية") ||
+            jurisdiction.contains("cour administrative d'appel") ||
+            jurisdiction.contains("cour administrative d appel") ||
+            jurisdiction.contains("cour administrative appeal")
+        if (!isCouncil && !isCriminalAppeal && !isAdministrativeAppeal) return false
         if (isCivilAppealDeadlineCase(case)) {
             return (!closedCaseIsAbsentJudgment(case) || case.notificationDate.isNotBlank()) &&
                 (recoursDeadline(case) ?: 0L) > System.currentTimeMillis()
@@ -5352,13 +5390,17 @@ class MainActivity : Activity() {
         val eligibleSourceCases = caseRecords.filter(::isEligibleSourceRecoursCase)
         val sourceCaseOptions = eligibleSourceCases.map { "${displayCaseNumber(it)} · ${displayChoice(it.jurisdiction)}" }
 
-        val recourseNumberInput = EditText(this).apply {
+        val recourseNumberOptions = (caseRecords.map { displayCaseNumber(it) } +
+            recoursAudiences.map { it.caseNumber }.filter { it.isNotBlank() }.distinct()).distinct()
+        val recourseNumberInput = AutoCompleteTextView(this).apply {
             hint = if (isAppealWaitingForSchedule) {
                 languageText("Numéro attribué après programmation", "رقم القضية بعد الجدولة")
             } else {
                 languageText("Numéro du recours", "رقم الطعن")
             }
             gravity = Gravity.CENTER
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, recourseNumberOptions))
+            threshold = 1
             if (isAppealWaitingForSchedule) visibility = View.GONE
         }
         fun casePartyNamesFor(sourceCase: CaseRecord?): List<String> = run {
@@ -6223,7 +6265,7 @@ class MainActivity : Activity() {
                 }
             }
             addView(calendarHeader, LinearLayout.LayoutParams(-1, dp(88)))
-            addView(dateGrid, LinearLayout.LayoutParams(-1, dp(300)).apply {
+            addView(dateGrid, LinearLayout.LayoutParams(-1, dp(36)).apply {
                 setMargins(dp(14), dp(12), dp(14), 0)
             })
         }
@@ -6253,7 +6295,15 @@ class MainActivity : Activity() {
             val firstDay = shownMonth.clone() as Calendar
             val leadingDays = (firstDay.get(Calendar.DAY_OF_WEEK) + 5) % 7
             firstDay.add(Calendar.DAY_OF_MONTH, -leadingDays)
-            repeat(42) { index ->
+            val daysInMonth = shownMonth.getActualMaximum(Calendar.DAY_OF_MONTH)
+            val visibleWeeks = ((leadingDays + daysInMonth + 6) / 7).coerceIn(4, 6)
+            dateGrid.rowCount = visibleWeeks + 1
+            dateGrid.layoutParams = (dateGrid.layoutParams as? LinearLayout.LayoutParams)?.apply {
+                height = dp(36 + visibleWeeks * 43)
+            } ?: LinearLayout.LayoutParams(-1, dp(36 + visibleWeeks * 43)).apply {
+                setMargins(dp(14), dp(12), dp(14), 0)
+            }
+            repeat(visibleWeeks * 7) { index ->
                 val date = firstDay.clone() as Calendar
                 date.add(Calendar.DAY_OF_MONTH, index)
                 val sameMonth = date.get(Calendar.MONTH) == shownMonth.get(Calendar.MONTH)
@@ -6316,7 +6366,7 @@ class MainActivity : Activity() {
     private fun recoursAudienceCalendarRow(audience: RecoursAudience): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14), dp(10), dp(14), dp(10))
-        background = exactThemeAsset("card_calendar_case") ?: roundedSurface(popupGreen)
+        applyCardBackground("current_case", Color.WHITE)
         addView(label(
             "${audience.hearingDate} · ${audience.caseNumber.ifBlank { languageText("Numéro à définir", "رقم القضية غير محدد") }}",
             16,
@@ -6332,9 +6382,10 @@ class MainActivity : Activity() {
     private fun calendarCaseRow(record: CaseRecord): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14), dp(10), dp(14), dp(10))
-        background = exactThemeAsset("card_calendar_case") ?: roundedSurface(popupGreen)
+        applyCardBackground("current_case", Color.WHITE)
         val updates = caseUpdates[caseKey(record)].orEmpty()
-        addView(label("${agendaDate(record)?.let { updates.lastOrNull()?.date ?: record.hearingDate } ?: "Date"} · ${record.number}/${record.year.trim().takeLast(2)}", 16, gold, true).apply { gravity = Gravity.CENTER })
+        val hearingDate = audienceDateEntries(record).firstOrNull()?.second ?: "Date"
+        addView(label("$hearingDate · ${record.number}/${record.year.trim().takeLast(2)}", 16, gold, true).apply { gravity = Gravity.CENTER })
         if (record.indexNumber.isNotBlank()) {
             addView(label(indexCardNumber(record.indexNumber, record.indexYear, record.year), 13, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
         }
@@ -6529,14 +6580,77 @@ class MainActivity : Activity() {
                 datePicker.updateDate(year, month, day)
             }
             styleCalendarPickerActions(dialog)
+        } else if (dialog is TimePickerDialog) {
+            styleClockPicker(dialog)
         }
         centerDialogTitle(dialog)
     }
 
+    private fun styleClockPicker(dialog: TimePickerDialog) {
+        val pickerId = resources.getIdentifier("timePicker", "id", "android")
+        val picker = dialog.findViewById<TimePicker>(pickerId) ?: return
+        picker.setBackgroundResource(R.drawable.clock_background)
+        val headerId = resources.getIdentifier("time_header", "id", "android")
+        picker.findViewById<View>(headerId)?.apply {
+            setBackgroundResource(R.drawable.clock_header_background)
+            layoutParams = layoutParams.apply { height = dp(96) }
+        }
+        listOf("hours", "minutes").forEach { name ->
+            val id = resources.getIdentifier(name, "id", "android")
+            picker.findViewById<TextView>(id)?.apply {
+                background = clockSelectedTimeBackground()
+                setTextColor(ink)
+                gravity = Gravity.CENTER
+                minWidth = dp(52)
+                minHeight = dp(52)
+                setPadding(dp(3), dp(2), dp(3), dp(2))
+            }
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.text = languageText("OK", "موافق")
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.text = languageText("Annuler", "إلغاء")
+        styleDateTimePickerActions(
+            dialog,
+            R.drawable.clock_confirm_button_background,
+            R.drawable.clock_cancel_button_background,
+            R.drawable.clock_background
+        )
+    }
+
+    private fun clockSelectedTimeBackground(): android.graphics.drawable.StateListDrawable =
+        android.graphics.drawable.StateListDrawable().apply {
+            val selectedStates = listOf(
+                intArrayOf(android.R.attr.state_selected),
+                intArrayOf(android.R.attr.state_activated),
+                intArrayOf(android.R.attr.state_focused),
+                intArrayOf(android.R.attr.state_pressed)
+            )
+            selectedStates.forEach { state ->
+                addState(
+                    state,
+                    resources.getDrawable(R.drawable.clock_selected_time, theme).mutate()
+                )
+            }
+            addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+
     private fun styleCalendarPickerActions(dialog: AlertDialog) {
+        styleDateTimePickerActions(
+            dialog,
+            R.drawable.calendar_confirm_button_background,
+            R.drawable.calendar_cancel_button_background,
+            R.drawable.calendar_background
+        )
+    }
+
+    private fun styleDateTimePickerActions(
+        dialog: AlertDialog,
+        confirmBackground: Int,
+        cancelBackground: Int,
+        panelBackground: Int
+    ) {
         val panelId = resources.getIdentifier("buttonPanel", "id", "android")
         val panel = dialog.findViewById<ViewGroup>(panelId) ?: return
-        panel.setBackgroundResource(R.drawable.calendar_background)
+        panel.setBackgroundResource(panelBackground)
         val row = (0 until panel.childCount)
             .mapNotNull { panel.getChildAt(it) as? LinearLayout }
             .firstOrNull() ?: return
@@ -6552,9 +6666,9 @@ class MainActivity : Activity() {
                 backgroundTintList = null
                 setBackgroundResource(
                     if (buttonType == AlertDialog.BUTTON_NEGATIVE) {
-                        R.drawable.calendar_cancel_button_background
+                        cancelBackground
                     } else {
-                        R.drawable.calendar_confirm_button_background
+                        confirmBackground
                     }
                 )
                 setTextColor(Color.WHITE)
@@ -9533,7 +9647,18 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (!scheduleEditing) return@setOnClickListener
                 val now = Calendar.getInstance()
-                TimePickerDialog(this@MainActivity, { _, hour, minute -> text = "%02d:%02d".format(hour, minute); setTextColor(ink) }, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true).show()
+                TimePickerDialog(
+                    this@MainActivity,
+                    { _, hour, minute ->
+                        text = "%02d:%02d".format(hour, minute)
+                        setTextColor(ink)
+                    },
+                    now.get(Calendar.HOUR_OF_DAY),
+                    now.get(Calendar.MINUTE),
+                    true
+                ).apply {
+                    setOnShowListener { styleTheme2Dialog(this) }
+                }.show()
             }
         }
         mode.setOnItemClickListener { _, _, _, _ -> mode.clearFocus() }
@@ -10057,11 +10182,8 @@ class MainActivity : Activity() {
 
     private fun todayKey(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
 
-    private fun agendaDate(record: CaseRecord): String? {
-        val raw = caseUpdates[caseKey(record)].orEmpty().lastOrNull()?.date ?: record.hearingDate
-        val match = Regex("(\\d{2})/(\\d{2})/(\\d{4})").find(raw) ?: return null
-        return "${match.groupValues[3]}-${match.groupValues[2]}-${match.groupValues[1]}"
-    }
+    private fun agendaDate(record: CaseRecord): String? =
+        audienceDateEntries(record).firstOrNull()?.first
 
     private fun roundedSurface(color: Int): GradientDrawable = GradientDrawable().apply {
         setColor(color)
@@ -11307,24 +11429,16 @@ class MainActivity : Activity() {
             ?.takeIf { it.isNotBlank() }
             ?: complaint.date.ifBlank { languageText("Sans Date", "بدون تاريخ") }
 
-    private fun complaintDeadline(complaint: ComplaintRecord): Long? {
-        val deposited = runCatching {
-            SimpleDateFormat("dd/MM/yyyy", Locale.US).apply { isLenient = false }.parse(complaint.date)
-        }.getOrNull() ?: return null
-        return Calendar.getInstance().apply {
-            time = deposited
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            add(Calendar.DAY_OF_MONTH, 1)
-            add(Calendar.MONTH, 4)
-            set(Calendar.HOUR_OF_DAY, 23)
-            set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 59)
-            set(Calendar.MILLISECOND, 999)
-        }.timeInMillis
-    }
+    private fun complaintFilingDate(complaint: ComplaintRecord): String? =
+        ComplaintDeadlineRules.filingDate(
+            complaint.date,
+            complaintUpdates[complaintKey(complaint)].orEmpty().map {
+                ComplaintDeadlineRules.Procedure(it.status, it.date)
+            }
+        )
+
+    private fun complaintDeadline(complaint: ComplaintRecord): Long? =
+        complaintFilingDate(complaint)?.let(ComplaintDeadlineRules::deadline)
 
     private fun complaintCountdown(complaint: ComplaintRecord): TextView = TextView(this).apply {
         tag = "theme3_text_white"
@@ -11335,7 +11449,7 @@ class MainActivity : Activity() {
         setOnClickListener { openComplaintDetails(complaint) }
         val deadline = complaintDeadline(complaint)
         if (deadline == null) {
-            text = languageText("Délai à définir", "الأجل غير محدد")
+            text = languageText("Date de dépôt manquante", "بدون تاريخ إيداع")
             setTextColor(Color.WHITE)
             background = countdownBackground("countdown_button_reminder", green)
             return@apply
@@ -14602,16 +14716,31 @@ class MainActivity : Activity() {
         if (currentPage != "plaintes") pageHistory.add(currentPage)
         currentPage = "plaintes"
         val content = pageContent("Plaintes", "شكاوى")
+        content.addView(
+            actionButton(languageText("+ Nouvelle plainte", "+ شكوى جديدة")) {
+                showAddComplaintDialog()
+            },
+            marginParams(0, 0, 0, 10)
+        )
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (complaintRecords.isEmpty()) list.addView(bilingualLabel("Aucune plainte", "لا توجد شكاوى", 18, muted, false))
         complaintRecords.forEach { complaint ->
             list.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(14), dp(16), dp(14))
-                applyCardBackground(if (complaint.status == "En cours") "plaintes_current" else "plaintes_archived", popupGreen)
+                applyCardBackground(
+                    if (complaint.status == "En cours") "current_complaint" else "archive_complaint",
+                    Color.WHITE
+                )
                 elevation = dp(2).toFloat()
                 addView(label("${complaint.number}/${complaint.year.trim().takeLast(2)}", 19, ink, true).apply { gravity = Gravity.CENTER })
-                addView(label(complaint.date, 15, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 4))
+                addView(label(
+                    complaintFilingDate(complaint)
+                        ?: languageText("No filing date", "بدون تاريخ إيداع"),
+                    15,
+                    gold,
+                    true
+                ).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 4))
                 addView(label(complaint.title.ifBlank { "Plainte ${complaint.number}/${complaint.year.takeLast(2)}" }, 20, ink, true).apply { gravity = Gravity.CENTER })
                 addView(label(complaint.client, 16, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
                 addView(label(displayComplaintStatus(complaint.status), 14, if (complaint.status == "En cours") green else muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
@@ -14757,6 +14886,14 @@ class MainActivity : Activity() {
                 content.addView(label(displayComplaintAdverse(complaint.adverse), 17, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
                 content.addView(bilingualLabel("Titre", "العنوان", 16, ink, true))
                 content.addView(label(complaint.title, 18, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
+                content.addView(bilingualLabel("Date de dépôt", "تاريخ الإيداع", 16, ink, true))
+                content.addView(label(
+                    complaintFilingDate(complaint)
+                        ?: languageText("No filing date", "بدون تاريخ إيداع"),
+                    16,
+                    muted,
+                    false
+                ).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 12))
                 content.addView(bilingualLabel("Statut", "الحالة", 16, ink, true))
                 val latestUpdate = complaintUpdates[complaintKey(complaint)].orEmpty().lastOrNull()
                 content.addView(label(displayComplaintProcedureStatus(latestUpdate?.status ?: complaint.status), 18, if (!isComplaintClosed(complaint)) green else muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 4))
@@ -14939,7 +15076,10 @@ class MainActivity : Activity() {
             val update = CaseUpdate(date, status, reason)
             if (editIndex == null) list.add(update) else list[editIndex] = update
 
-            var updatedComplaint = complaint.copy(status = if (status == "حفظ") "Archivé" else "En cours")
+            var updatedComplaint = complaint.copy(
+                status = if (status == "حفظ") "Archivé" else "En cours",
+                date = date.takeIf(ComplaintDeadlineRules::isFilingStatus) ?: complaint.date
+            )
             if (status == "إحالة إلى محكمة الجنح") {
                 updatedComplaint = updatedComplaint.copy(
                     referredCaseNumber = referredNumber,
@@ -15224,8 +15364,8 @@ class MainActivity : Activity() {
         }
         val titleInput = styleInput(EditText(this).apply { setText(complaint.title); hint = languageText("Titre de la plainte", "عنوان الشكوى") })
         val dateInput = styleInput(EditText(this).apply {
-            setText(complaint.date)
-            hint = languageText("Date de création", "تاريخ الإنشاء")
+            setText(complaintFilingDate(complaint).orEmpty())
+            hint = languageText("Date de dépôt", "تاريخ الإيداع")
             isFocusable = false
             isClickable = true
             setOnClickListener {
@@ -15516,6 +15656,17 @@ class MainActivity : Activity() {
             if (oldKey != newKey) {
                 complaintUpdates.remove(oldKey)?.let { complaintUpdates[newKey] = it }
             }
+            complaintUpdates[newKey]?.let { updates ->
+                val filingUpdateIndex = updates.indexOfLast {
+                    ComplaintDeadlineRules.isFilingStatus(it.status)
+                }
+                if (filingUpdateIndex >= 0 &&
+                    updated.date != complaint.date &&
+                    updated.date.isNotBlank()
+                ) {
+                    updates[filingUpdateIndex] = updates[filingUpdateIndex].copy(date = updated.date)
+                }
+            }
             val oldClients = complaintClients(complaint)
             val updatedClients = complaintClients(updated)
             payments.indices.forEach { paymentIndex ->
@@ -15774,7 +15925,7 @@ class MainActivity : Activity() {
                     val enteredAdverseForms = adverseForms.filter { "${it.first.text} ${it.last.text}".trim().isNotBlank() }
                     val adverseNames = enteredAdverseForms.map { "${it.first.text} ${it.last.text}".trim() }
                     val adverseDetails = (0 until 3).map { index -> enteredAdverseForms.map { it.details.getOrNull(index)?.text?.toString()?.trim().orEmpty() }.joinToString(" || ") }
-                    complaintRecords.add(ComplaintRecord(enteredNumber, enteredYear, titleInput.text.toString().trim(), clients.joinToString(" || "), clientForms.map { it.phone.text.toString().trim() }.joinToString(" || "), adverseNames.joinToString(" || "), "En cours", todayDisplay(), "", selectedJurisdiction, selectedType, clientDetails[0], clientDetails[1], clientDetails[2], adverseDetails[0], adverseDetails[1], adverseDetails[2], selectedWilaya, daira.second.text.toString().trim(), commune.second.text.toString().trim(), articleInput.text.toString().trim(), clientPosition = clientForms.map { it.position.text.toString().trim() }.joinToString(" || "), adversePosition = enteredAdverseForms.map { it.position.text.toString().trim() }.joinToString(" || "), adversePhone = enteredAdverseForms.map { it.phone.text.toString().trim() }.joinToString(" || ")))
+                    complaintRecords.add(ComplaintRecord(enteredNumber, enteredYear, titleInput.text.toString().trim(), clients.joinToString(" || "), clientForms.map { it.phone.text.toString().trim() }.joinToString(" || "), adverseNames.joinToString(" || "), "En cours", "", "", selectedJurisdiction, selectedType, clientDetails[0], clientDetails[1], clientDetails[2], adverseDetails[0], adverseDetails[1], adverseDetails[2], selectedWilaya, daira.second.text.toString().trim(), commune.second.text.toString().trim(), articleInput.text.toString().trim(), clientPosition = clientForms.map { it.position.text.toString().trim() }.joinToString(" || "), adversePosition = enteredAdverseForms.map { it.position.text.toString().trim() }.joinToString(" || "), adversePhone = enteredAdverseForms.map { it.phone.text.toString().trim() }.joinToString(" || ")))
                     saveComplaints()
                     showPlaintesPage()
                     showTransientMessage("Plainte créée", "تم إنشاء الشكوى", success = true)
