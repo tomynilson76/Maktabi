@@ -19,4 +19,15 @@ class DeadlineDisplayRulesTest {
         assertEquals(DeadlinePhase.EXPIRED, DeadlineDisplayRules.phase(-1))
     }
 
+    @Test
+    fun ordersCountdownCardsByUrgencyBeforeExpiredPendingAndAbsent() {
+        assertEquals(0, DeadlineDisplayRules.cardOrder(dayMillis))
+        assertEquals(1, DeadlineDisplayRules.cardOrder(2 * dayMillis))
+        assertEquals(2, DeadlineDisplayRules.cardOrder(6 * dayMillis))
+        assertEquals(3, DeadlineDisplayRules.cardOrder(0))
+        assertEquals(4, DeadlineDisplayRules.cardOrder(null, awaitingSchedule = true))
+        assertEquals(5, DeadlineDisplayRules.cardOrder(null, absent = true))
+        assertEquals(5, DeadlineDisplayRules.cardOrder(1, awaitingSchedule = true, absent = true))
+    }
+
 }

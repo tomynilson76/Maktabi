@@ -22,4 +22,18 @@ internal object DeadlineDisplayRules {
             remainingMillis <= ALERT_DAYS * DAY_MILLIS -> DeadlinePhase.ALERT
             else -> DeadlinePhase.BEFORE_ALERT
         }
+
+    fun cardOrder(
+        remainingMillis: Long?,
+        awaitingSchedule: Boolean = false,
+        absent: Boolean = false
+    ): Int = when {
+        absent -> 5
+        awaitingSchedule -> 4
+        remainingMillis == null -> 2
+        phase(remainingMillis) == DeadlinePhase.VERY_SOON -> 0
+        phase(remainingMillis) == DeadlinePhase.SOON -> 1
+        phase(remainingMillis) == DeadlinePhase.EXPIRED -> 3
+        else -> 2
+    }
 }

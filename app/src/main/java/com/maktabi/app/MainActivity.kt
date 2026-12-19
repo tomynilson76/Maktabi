@@ -4010,7 +4010,7 @@ class MainActivity : Activity() {
         val newAppealAudiences = recoursAudiences.filter {
             !it.archived &&
             !it.awaitingSchedule &&
-                (isTribunalToCourAppeal(it) || isSeparateAppealAudience(it)) &&
+                (it.isAppeal || isTribunalToCourAppeal(it) || isSeparateAppealAudience(it)) &&
                 audienceDateKey(it.hearingDate)?.let { date -> date >= todayKey() } == true
         }
             .sortedBy { audienceDateKey(it.hearingDate) }
@@ -4039,17 +4039,33 @@ class MainActivity : Activity() {
         val records = recoursRecords()
         val followUpAudiences = recoursAudiences.filter {
             !it.archived && !it.awaitingSchedule &&
-                !isTribunalToCourAppeal(it) && !isSeparateAppealAudience(it)
+                !it.isAppeal
         }
             .filter { audienceDateKey(it.hearingDate)?.let { date -> date >= todayKey() } == true }
         if (records.isEmpty() && followUpAudiences.isEmpty()) {
             addView(statCard("0", "Aucun recours actuellement", "لا يوجد طعون حاليا", muted), LinearLayout.LayoutParams(0, dp(170), 1f))
         } else {
             val cards = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
-            val recoursCards = records.map { record -> recoursCaseCard(record) } +
-                followUpAudiences.map { audience -> followUpRecoursCard(audience) }
+            val recoursCards = (
+                records.map { record ->
+                    val remaining = recoursDeadline(record)?.minus(System.currentTimeMillis())
+                    val absent = requiresJudgmentMode(record) && closedCaseIsAbsentJudgment(record)
+                    Triple(
+                        DeadlineDisplayRules.cardOrder(remaining, absent = absent),
+                        recoursDeadline(record) ?: Long.MAX_VALUE,
+                        recoursCaseCard(record)
+                    )
+                } + followUpAudiences.map { audience ->
+                    val deadline = followUpRecoursDeadline(audience.startDate)
+                    Triple(
+                        DeadlineDisplayRules.cardOrder(deadline?.minus(System.currentTimeMillis())),
+                        deadline ?: Long.MAX_VALUE,
+                        followUpRecoursCard(audience)
+                    )
+                }
+            ).sortedWith(compareBy<Triple<Int, Long, View>> { it.first }.thenBy { it.second })
             recoursCards.forEachIndexed { index, card ->
-                cards.addView(card, LinearLayout.LayoutParams(dp(230), dp(330)).apply {
+                cards.addView(card.third, LinearLayout.LayoutParams(dp(230), dp(330)).apply {
                     setMargins(if (index == 0) 0 else dp(10), 0, 0, 0)
                 })
             }
@@ -4059,18 +4075,45 @@ class MainActivity : Activity() {
 
     private fun appealSection(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        val pendingAppeals = recoursAudiences.filter { !it.archived && it.awaitingSchedule }
-            .sortedBy { it.startDate }
-        val activeRecords = appealCountdownRecords()
-        if (pendingAppeals.isEmpty() && activeRecords.isEmpty()) {
+        val pendingAppeals = recoursAudiences.filter { !it.archived && it.isAppeal && it.awaitingSchedule }
+        val scheduledAppeals = recoursAudiences.filter {
+            !it.archived && it.isAppeal && !it.awaitingSchedule &&
+                audienceDateKey(it.hearingDate)?.let { date -> date >= todayKey() } == true
+        }
+        val activeRecords = (appealCountdownRecords() + linkedAppealCaseRecords())
+            .distinctBy(::caseKey)
+        if (pendingAppeals.isEmpty() && scheduledAppeals.isEmpty() && activeRecords.isEmpty()) {
             addView(statCard("0", "Aucun appel à traiter", "لا توجد استئنافات قيد المتابعة", muted), LinearLayout.LayoutParams(0, dp(170), 1f))
             return@apply
         }
         val cards = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
-        val appealCards = pendingAppeals.map { pendingAppealCard(it) } +
-            activeRecords.map { record -> recoursCaseCard(record) }
+        val appealCards = (
+            pendingAppeals.map { audience ->
+                Triple(
+                    DeadlineDisplayRules.cardOrder(null, awaitingSchedule = true),
+                    Long.MAX_VALUE,
+                    pendingAppealCard(audience)
+                )
+            } + scheduledAppeals.map { audience ->
+                val hearingDate = audienceDateKey(audience.hearingDate)
+                    ?.let { parseDateSafely(it, "yyyy-MM-dd")?.time }
+                Triple(
+                    DeadlineDisplayRules.cardOrder(hearingDate?.minus(System.currentTimeMillis())),
+                    hearingDate ?: Long.MAX_VALUE,
+                    recoursAudienceCard(audience)
+                )
+            } + activeRecords.map { record ->
+                val remaining = recoursDeadline(record)?.minus(System.currentTimeMillis())
+                val absent = requiresJudgmentMode(record) && closedCaseIsAbsentJudgment(record)
+                Triple(
+                    DeadlineDisplayRules.cardOrder(remaining, absent = absent),
+                    recoursDeadline(record) ?: Long.MAX_VALUE,
+                    recoursCaseCard(record)
+                )
+            }
+        ).sortedWith(compareBy<Triple<Int, Long, View>> { it.first }.thenBy { it.second })
         appealCards.forEachIndexed { index, card ->
-            cards.addView(card, LinearLayout.LayoutParams(dp(230), dp(330)).apply {
+            cards.addView(card.third, LinearLayout.LayoutParams(dp(230), dp(330)).apply {
                 setMargins(if (index == 0) 0 else dp(10), 0, 0, 0)
             })
         }
@@ -4650,7 +4693,11 @@ class MainActivity : Activity() {
             addView(statCard("0", "Aucune plainte", "لا توجد شكاوى", muted), LinearLayout.LayoutParams(0, dp(170), 1f))
         } else {
             val cards = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
-            records.forEachIndexed { index, complaint ->
+            records.sortedBy { complaint ->
+                DeadlineDisplayRules.cardOrder(
+                    complaintDeadline(complaint)?.minus(System.currentTimeMillis())
+                )
+            }.forEachIndexed { index, complaint ->
                 cards.addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
@@ -4712,9 +4759,22 @@ class MainActivity : Activity() {
 
     private fun recoursRecords(): List<CaseRecord> =
         closedCaseDeadlineRecords(ClosedCaseDeadlineProcedure.RECOURS)
+            .filterNot(::isLinkedAppealCase)
 
     private fun appealCountdownRecords(): List<CaseRecord> =
         closedCaseDeadlineRecords(ClosedCaseDeadlineProcedure.APPEAL)
+
+    private fun linkedAppealCaseRecords(): List<CaseRecord> =
+        caseRecords.filter { !it.deadlineArchived && isLinkedAppealCase(it) }
+
+    private fun isLinkedAppealCase(record: CaseRecord): Boolean {
+        if (record.originalCaseNumber.isBlank() || record.originalCaseYear.isBlank()) return false
+        val sourceKey = "${record.originalCaseNumber}-${record.originalCaseYear}"
+        return recoursAudiences.any { audience ->
+            audience.archived && audience.isAppeal &&
+                audience.sourceCaseKey == sourceKey && audience.caseNumber == record.number
+        }
+    }
 
     private fun closedCaseDeadlineProcedure(record: CaseRecord): ClosedCaseDeadlineProcedure? {
         if (!record.disposed || isReturnRequiredCase(record)) return null
@@ -5453,7 +5513,8 @@ class MainActivity : Activity() {
     private fun showRecoursAudienceDialog(
         record: CaseRecord,
         allowCustomParties: Boolean = false,
-        isAppeal: Boolean = false
+        isAppeal: Boolean = false,
+        initialSourceCase: CaseRecord? = null
     ) {
         val startingDate = deliberationDate(record).orEmpty()
         if (startingDate.isBlank()) {
@@ -5479,9 +5540,9 @@ class MainActivity : Activity() {
             listOf(record.wilaya.ifBlank { "الجزائر العاصمة" })
         }
         var selectedJurisdiction = jurisdictionOptions.firstOrNull() ?: ""
-        var selectedType = if (isAppeal) record.type else if (allowCustomParties) typeOptions.firstOrNull() ?: "" else record.type
+        var selectedType = if (isAppeal || initialSourceCase != null) record.type else if (allowCustomParties) typeOptions.firstOrNull() ?: "" else record.type
         var selectedWilaya = if (isAppeal) record.wilaya.ifBlank { wilayaOptions.firstOrNull().orEmpty() } else wilayaOptions.firstOrNull() ?: ""
-        var selectedSourceCase: CaseRecord? = null
+        var selectedSourceCase: CaseRecord? = initialSourceCase
         var includeProsecution = false
 
         val eligibleSourceCases = caseRecords.filter(::isEligibleSourceRecoursCase)
@@ -5500,48 +5561,66 @@ class MainActivity : Activity() {
             threshold = 1
             if (isAppealWaitingForSchedule) visibility = View.GONE
         }
-        fun casePartyNamesFor(sourceCase: CaseRecord?): List<String> = run {
-            val selectedCase = sourceCase ?: record
-            (selectedCase.client.split(" || ") + selectedCase.adverse.split(" || "))
-                .map { it.trim() }
-                .filter { it.isNotBlank() }
-                .distinct()
+        data class PartyControls(
+            val name: AutoCompleteTextView,
+            val appellant: CheckBox,
+            val respondent: CheckBox
+        )
+        val partyControls = mutableListOf<PartyControls>()
+        val partyFieldsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val availablePartyNames = (record.client.split(" || ") + record.adverse.split(" || "))
+            .map(String::trim)
+            .filter(String::isNotBlank)
+            .distinct()
+        fun addPartyField(name: String, isAppellant: Boolean) {
+            val partyName = AutoCompleteTextView(this).apply {
+                hint = languageText("Nom de la partie", "اسم الطرف")
+                setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, availablePartyNames))
+                threshold = 0
+                gravity = Gravity.CENTER
+                setText(name)
+            }
+            val appellantCheck = CheckBox(this).apply {
+                text = if (isAppeal) languageText("Appelant", "مستأنف") else languageText("Demandeur", "طاعن")
+                isChecked = isAppellant
+            }
+            val respondentCheck = CheckBox(this).apply {
+                text = if (isAppeal) languageText("Intimé", "مستأنف ضده") else languageText("Défendeur", "مطعون ضده")
+                isChecked = !isAppellant
+            }
+            appellantCheck.setOnCheckedChangeListener { _, checked ->
+                if (checked) respondentCheck.isChecked = false
+            }
+            respondentCheck.setOnCheckedChangeListener { _, checked ->
+                if (checked) appellantCheck.isChecked = false
+            }
+            partyControls.add(PartyControls(partyName, appellantCheck, respondentCheck))
+            partyFieldsContainer.addView(styleInput(partyName), marginParams(0, 0, 0, 4))
+            partyFieldsContainer.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(appellantCheck, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(respondentCheck, LinearLayout.LayoutParams(0, -2, 1f))
+            }, marginParams(0, 0, 0, 8))
         }
-        val initialCaseNames = casePartyNamesFor(selectedSourceCase)
-        val clientInput = AutoCompleteTextView(this).apply {
-            hint = languageText("أضف طرف", "أضف طرف")
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, initialCaseNames))
-            threshold = 0
-            gravity = Gravity.CENTER
-            setText(initialCaseNames.firstOrNull().orEmpty())
+        fun populatePartyFields(sourceCase: CaseRecord) {
+            partyControls.clear()
+            partyFieldsContainer.removeAllViews()
+            sourceCase.client.split(" || ").map(String::trim).filter(String::isNotBlank)
+                .forEach { addPartyField(it, isAppellant = true) }
+            sourceCase.adverse.split(" || ").map(String::trim).filter(String::isNotBlank)
+                .forEach { addPartyField(it, isAppellant = false) }
+            if (partyControls.isEmpty()) addPartyField("", isAppellant = true)
         }
-        val adverseInput = AutoCompleteTextView(this).apply {
-            hint = languageText("أضف طرف", "أضف طرف")
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, initialCaseNames))
-            threshold = 0
-            gravity = Gravity.CENTER
-            setText(initialCaseNames.getOrNull(1).orEmpty())
+        populatePartyFields(selectedSourceCase ?: record)
+        val addPartyButton = Button(this).apply {
+            text = languageText("+ Ajouter une partie", "+ إضافة طرف")
+            isAllCaps = false
+            setTextColor(green)
+            setBackgroundColor(Color.TRANSPARENT)
+            visibility = if (allowCustomParties) View.VISIBLE else View.GONE
+            setOnClickListener { addPartyField("", isAppellant = true) }
         }
-        val clientRoleClientCheck = CheckBox(this).apply {
-            text = if (isAppeal) languageText("Appelant", "مستأنف") else languageText("طاعن", "طاعن")
-            isChecked = true
-        }
-        val clientRoleAdverseCheck = CheckBox(this).apply {
-            text = if (isAppeal) languageText("Intimé", "مستأنف ضده") else languageText("مطعون ضده", "مطعون ضده")
-            isChecked = false
-            setOnCheckedChangeListener { _, checked -> if (checked) clientRoleClientCheck.isChecked = false }
-        }
-        clientRoleClientCheck.setOnCheckedChangeListener { _, checked -> if (checked) clientRoleAdverseCheck.isChecked = false }
-        val adverseRoleClientCheck = CheckBox(this).apply {
-            text = if (isAppeal) languageText("Appelant", "مستأنف") else languageText("طاعن", "طاعن")
-            isChecked = false
-        }
-        val adverseRoleAdverseCheck = CheckBox(this).apply {
-            text = if (isAppeal) languageText("Intimé", "مستأنف ضده") else languageText("مطعون ضده", "مطعون ضده")
-            isChecked = true
-            setOnCheckedChangeListener { _, checked -> if (checked) adverseRoleClientCheck.isChecked = false }
-        }
-        adverseRoleClientCheck.setOnCheckedChangeListener { _, checked -> if (checked) adverseRoleAdverseCheck.isChecked = false }
         val prosecutionDate = label(startingDate, 16, ink, false).apply {
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(12), dp(10), dp(12))
@@ -5558,18 +5637,28 @@ class MainActivity : Activity() {
         val prosecutionCheck = CheckBox(this).apply {
             isChecked = false
             visibility = View.VISIBLE
-            text = if (isAppeal) languageText("Appelante", "مستأنفة") else languageText("طاعن", "طاعن")
+            text = if (isAppeal) languageText("Appelante", "مستأنفة") else languageText("Demandeur", "طاعن")
+        }
+        val prosecutionRespondentCheck = CheckBox(this).apply {
+            text = if (isAppeal) languageText("Intimée", "مستأنف ضدها") else languageText("Défendeur", "مطعون ضده")
             setOnCheckedChangeListener { _, checked ->
+                if (checked) prosecutionCheck.isChecked = false
                 includeProsecution = checked
                 prosecutionDateGroup.visibility = if (isAppeal && checked) View.VISIBLE else View.GONE
             }
+        }
+        prosecutionCheck.setOnCheckedChangeListener { _, checked ->
+            if (checked) prosecutionRespondentCheck.isChecked = false
+            includeProsecution = checked
+            prosecutionDateGroup.visibility = if (isAppeal && checked) View.VISIBLE else View.GONE
         }
         val prosecutionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.VISIBLE
-            addView(label(languageText("النيابة", "النيابة"), 15, ink, false), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(prosecutionCheck, LinearLayout.LayoutParams(-2, -2))
+            addView(label(languageText("Ministère public", "النيابة"), 15, ink, false), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(prosecutionCheck, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(prosecutionRespondentCheck, LinearLayout.LayoutParams(0, -2, 1f))
         }
         prosecutionCheck.visibility = View.VISIBLE
 
@@ -5591,9 +5680,6 @@ class MainActivity : Activity() {
             tag = registrationDate
             setOnClickListener { recoursAudienceDatePicker(this) }
         }
-        var customPartyContainer: LinearLayout? = null
-        val customPartyFields = mutableListOf<Triple<AutoCompleteTextView, CheckBox, CheckBox>>()
-
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
@@ -5608,66 +5694,22 @@ class MainActivity : Activity() {
             }
 
             addView(styleInput(recourseNumberInput), marginParams(0, 0, 0, 8))
-            if (allowCustomParties && sourceCaseOptions.isNotEmpty()) {
+            if (allowCustomParties && initialSourceCase == null && sourceCaseOptions.isNotEmpty()) {
                 val sourceCaseDropdownOptions = listOf(languageText("لا يوجد ملف", "لا يوجد ملف")) + sourceCaseOptions
                 addView(dropdownField(languageText("Numéro du dossier", "رقم الملف"), languageText("Numéro du dossier", "رقم الملف"), sourceCaseDropdownOptions) { index ->
                     selectedSourceCase = if (index == 0) null else eligibleSourceCases.getOrNull(index - 1)
                     val sourceCase = selectedSourceCase ?: record
-                    val clientNames = sourceCase.client.split(" || ").map { it.trim() }.filter { it.isNotBlank() }.distinct()
-                    val adverseNames = sourceCase.adverse.split(" || ").map { it.trim() }.filter { it.isNotBlank() }.distinct()
-                    val allNames = (clientNames + adverseNames).distinct()
-                    clientInput.setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, allNames))
-                    adverseInput.setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, allNames))
-                    if (selectedSourceCase != null) {
-                            clientInput.setText(clientNames.firstOrNull().orEmpty())
-                            adverseInput.setText(adverseNames.firstOrNull().orEmpty())
-                            clientRoleClientCheck.isChecked = true
-                            clientRoleAdverseCheck.isChecked = false
-                            adverseRoleClientCheck.isChecked = false
-                            adverseRoleAdverseCheck.isChecked = true
-                        } else {
-                            clientInput.text?.clear()
-                            adverseInput.text?.clear()
-                            clientRoleClientCheck.isChecked = true
-                            clientRoleAdverseCheck.isChecked = false
-                            adverseRoleClientCheck.isChecked = false
-                            adverseRoleAdverseCheck.isChecked = true
-                        }
-                        prosecutionRow.visibility = View.VISIBLE
-                        prosecutionCheck.visibility = View.VISIBLE
-                        prosecutionCheck.isChecked = false
-                        customPartyFields.clear()
-                        customPartyContainer?.removeAllViews()
+                    populatePartyFields(if (selectedSourceCase == null) record.copy(client = "", adverse = "") else sourceCase)
+                    prosecutionCheck.isChecked = false
+                    prosecutionRespondentCheck.isChecked = false
                     }, marginParams(0, 0, 0, 8))
             }
 
             if (allowCustomParties && selectedSourceCase == null) {
                 addView(label(languageText("الأطراف", "الأطراف"), 14, ink, true), marginParams(0, 8, 0, 0))
             }
-
-            val clientRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(styleInput(clientInput), marginParams(0, 0, 0, 6))
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(clientRoleClientCheck, LinearLayout.LayoutParams(0, -2, 1f))
-                    addView(clientRoleAdverseCheck, LinearLayout.LayoutParams(0, -2, 1f))
-                }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 0) })
-            }
-            val adverseRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(styleInput(adverseInput), marginParams(0, 0, 0, 6))
-                addView(LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(adverseRoleClientCheck, LinearLayout.LayoutParams(0, -2, 1f))
-                    addView(adverseRoleAdverseCheck, LinearLayout.LayoutParams(0, -2, 1f))
-                }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, 0) })
-            }
-
-            addView(clientRow, marginParams(0, 0, 0, 8))
-            addView(adverseRow, marginParams(0, 0, 0, 12))
+            addView(partyFieldsContainer, marginParams(0, 0, 0, 4))
+            addView(addPartyButton, marginParams(0, 0, 0, 8))
             addView(prosecutionRow, marginParams(0, 0, 0, 8))
             if (isAppeal) addView(prosecutionDateGroup, marginParams(0, 0, 0, 8))
 
@@ -5677,7 +5719,7 @@ class MainActivity : Activity() {
                 jurisdictionOptions,
                 selectedJurisdiction
             ) { selectedJurisdiction = jurisdictionOptions[it] }, marginParams(0, 0, 0, 8))
-            if (isAppeal) {
+            if (isAppeal || initialSourceCase != null) {
                 addView(dropdownField(
                     languageText("Type", "النوع"),
                     languageText("Type", "النوع"),
@@ -5703,8 +5745,8 @@ class MainActivity : Activity() {
 
         val dialog = PopupDialogBuilder(this)
             .setTitle(
-                if (isAppealWaitingForSchedule) languageText("Créer un appel", "إضافة استئناف")
-                else languageText("Créer une audience de recours", "إضافة طعن")
+                if (isAppealWaitingForSchedule) languageText("3/3 · Créer un appel", "3/3 · تفاصيل الاستئناف")
+                else languageText("3/3 · Créer un recours", "3/3 · تفاصيل الطعن")
             )
             .setView(ScrollView(this).apply { addView(form) })
             .setNegativeButton(languageText("Annuler", "إلغاء"), null)
@@ -5739,26 +5781,10 @@ class MainActivity : Activity() {
                         selectedParties.add(AppealParty(name, if (isAppellant) "appellant" else "respondent"))
                     }
                 }
-                if (allowCustomParties) {
-                    val clientText = clientInput.text?.toString()?.trim().orEmpty()
-                    val adverseText = adverseInput.text?.toString()?.trim().orEmpty()
-                    if (clientRoleClientCheck.isChecked) addSelectedParty(clientText, true)
-                    if (clientRoleAdverseCheck.isChecked) addSelectedParty(clientText, false)
-                    if (adverseRoleClientCheck.isChecked) addSelectedParty(adverseText, true)
-                    if (adverseRoleAdverseCheck.isChecked) addSelectedParty(adverseText, false)
-                    customPartyFields.forEach { (nameInput, clientCheck, adverseCheck) ->
-                        val name = nameInput.text?.toString()?.trim().orEmpty()
-                        if (name.isBlank()) return@forEach
-                        if (clientCheck.isChecked) addSelectedParty(name, true)
-                        if (adverseCheck.isChecked) addSelectedParty(name, false)
-                    }
-                } else {
-                    val clientText = clientInput.text?.toString()?.trim().orEmpty()
-                    val adverseText = adverseInput.text?.toString()?.trim().orEmpty()
-                    if (clientRoleClientCheck.isChecked) addSelectedParty(clientText, true)
-                    if (clientRoleAdverseCheck.isChecked) addSelectedParty(clientText, false)
-                    if (adverseRoleClientCheck.isChecked) addSelectedParty(adverseText, true)
-                    if (adverseRoleAdverseCheck.isChecked) addSelectedParty(adverseText, false)
+                partyControls.forEach { party ->
+                    val name = party.name.text?.toString()?.trim().orEmpty()
+                    if (party.appellant.isChecked) addSelectedParty(name, true)
+                    if (party.respondent.isChecked) addSelectedParty(name, false)
                 }
                 val groupedParties = AppealPartyParser.groupByRole(
                     selectedParties,
@@ -5768,14 +5794,19 @@ class MainActivity : Activity() {
                 selectedClientValues.addAll(groupedParties.appellants)
                 selectedAdverseValues.addAll(groupedParties.respondents)
                 if (includeProsecution) {
-                    val role = if (isAppeal) {
+                    val isProsecutionAppellant = prosecutionCheck.isChecked
+                    val role = if (isAppeal && isProsecutionAppellant) {
                         languageText("Appelante", "مستأنفة")
+                    } else if (isAppeal) {
+                        languageText("Intimée", "مستأنف ضدها")
+                    } else if (isProsecutionAppellant) {
+                        languageText("Demandeur", "طاعن")
                     } else {
-                        languageText("طاعن", "طاعن")
+                        languageText("Défendeur", "مطعون ضده")
                     }
-                    selectedClientValues.add(
-                        "${languageText("Le ministère public", "النيابة")} ($role)"
-                    )
+                    val prosecutionParty = "${languageText("Le ministère public", "النيابة")} ($role)"
+                    if (isProsecutionAppellant) selectedClientValues.add(prosecutionParty)
+                    else selectedAdverseValues.add(prosecutionParty)
                 }
                 val clientValue = selectedClientValues.joinToString(" || ")
                 val adverseValue = selectedAdverseValues.joinToString(" || ")
@@ -5784,6 +5815,11 @@ class MainActivity : Activity() {
                     return@setOnClickListener
                 }
                 val sourceCase = selectedSourceCase ?: record
+                val canCreateProcedure = if (isAppeal) canAddAppealFromCase(sourceCase) else canAddRecoursFromCase(sourceCase)
+                if (!canCreateProcedure || recoursAudiences.any { it.sourceCaseKey == caseKey(sourceCase) }) {
+                    toast(languageText("Ce dossier ne peut pas être lié à une nouvelle procédure", "لا يمكن ربط هذا الملف بإجراء جديد"))
+                    return@setOnClickListener
+                }
                 val isAppealAwaitingSchedule = isAppeal
                 val nextCaseType = if (allowCustomParties && selectedSourceCase != null) {
                     sourceCase.type
@@ -5814,6 +5850,13 @@ class MainActivity : Activity() {
                         prosecutionAppealDate = if (isAppeal && includeProsecution) prosecutionDateValue else ""
                     )
                 )
+                val sourceIndex = caseRecords.indexOfFirst { caseKey(it) == caseKey(sourceCase) }
+                if (sourceIndex >= 0) {
+                    caseRecords[sourceIndex] = caseRecords[sourceIndex].copy(
+                        disposed = true,
+                        deadlineArchived = true
+                    )
+                }
                 saveLocalData()
                 rescheduleNotificationAlarms()
                 dialog.dismiss()
@@ -5912,17 +5955,9 @@ class MainActivity : Activity() {
             addView(label("${languageText("Titre", "العنوان")}: ${audience.title}", 16, ink, true), marginParams(0, 7, 0, 0))
             addView(label("${languageText("Client", "الزبون")}: ${displayClientName(clientNames)}", 16, ink, false), marginParams(0, 7, 0, 0))
             addView(label("${languageText("Partie adverse", "الخصم")}: ${displayAdverseName(adverseNames, "", "")}", 16, ink, false), marginParams(0, 7, 0, 0))
-            if (isAppeal && clientParties.isNotEmpty()) {
+            (clientParties + adverseParties).forEach { party ->
                 addView(label(
-                    "${languageText("Qualité du client", "صفة الزبون")}: ${clientParties.joinToString(" / ") { displayCasePosition(it.role) }}",
-                    15,
-                    muted,
-                    false
-                ), marginParams(0, 4, 0, 0))
-            }
-            if (isAppeal && adverseParties.isNotEmpty()) {
-                addView(label(
-                    "${languageText("Qualité de la partie adverse", "صفة الخصم")}: ${adverseParties.joinToString(" / ") { displayCasePosition(it.role) }}",
+                    "${party.name}: ${displayProcedurePartyRole(party.role, isAppeal)}",
                     15,
                     muted,
                     false
@@ -5943,11 +5978,22 @@ class MainActivity : Activity() {
                 }
             sourceCase?.let { record ->
                 val sourceLabel = if (isAppeal) {
-                    languageText("Court file", "رقم ملف المحكمة")
+                    languageText("Original court case", "الملف الأصلي")
                 } else {
                     languageText("Dossier d'origine", "الملف الأصلي")
                 }
                 addView(label("$sourceLabel: ${displayCaseNumber(record)} · ${displayChoice(record.jurisdiction)}", 15, muted, false), marginParams(0, 12, 0, 0))
+                addView(label("${languageText("Titre du dossier", "عنوان الملف")}: ${record.title}", 15, muted, false), marginParams(0, 5, 0, 0))
+                addView(label("${languageText("Parties", "الأطراف")}: ${displayClientName(record.client)} · ${displayAdverseName(record)}", 15, muted, false), marginParams(0, 5, 0, 0))
+                addView(label("${languageText("Type", "النوع")}: ${displayChoice(record.type)}", 15, muted, false), marginParams(0, 5, 0, 0))
+                deliberationUpdate(record)?.let { update ->
+                    addView(label(
+                        "${languageText("Délibération d'origine", "مداولة الملف الأصلي")}: ${update.date} · ${update.reason}",
+                        15,
+                        muted,
+                        false
+                    ), marginParams(0, 5, 0, 0))
+                }
                 if (record.articleText.isNotBlank()) {
                     addView(label("${languageText("Article", "المادة")}: ${record.articleText}", 15, muted, false), marginParams(0, 5, 0, 0))
                 }
@@ -6288,12 +6334,7 @@ class MainActivity : Activity() {
             }
 
         val quickRecoursButton = actionButton(languageText("+ Appel ou recours", "+ استئناف أو طعن")) {
-            val eligible = quickProcedureCaseRecords()
-            if (eligible.isEmpty()) {
-                showCustomNewRecoursDialog()
-            } else {
-                showCaseSelectionForProcedureDialog(eligible, allowStandalone = true)
-            }
+            showRecoursProcedureTypeDialog()
         }.apply {
             tag = "theme_asset:button_dashboard"
             minHeight = dp(56)
@@ -6376,6 +6417,97 @@ class MainActivity : Activity() {
             }
         }
         addView(arrow, LinearLayout.LayoutParams(-1, dp(42)))
+    }
+
+    private fun showRecoursProcedureTypeDialog() {
+        val options = arrayOf(
+            languageText("Appel", "استئناف"),
+            languageText("Recours", "طعن")
+        )
+        val dialog = PopupDialogBuilder(this)
+            .setTitle(languageText("1/3 · Choisir la procédure", "1/3 · اختر نوع الإجراء"))
+            .setItems(options) { _, index ->
+                showRecoursSourceCaseDialog(isAppeal = index == 0)
+            }
+            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+            .create()
+        dialog.setOnShowListener { styleTheme2Dialog(dialog) }
+        dialog.show()
+    }
+
+    private fun showRecoursSourceCaseDialog(isAppeal: Boolean) {
+        val eligibleCases = quickProcedureCaseRecords().filter { record ->
+            if (isAppeal) {
+                RecoursJurisdictionRules.isAppealSourceJurisdiction(record.jurisdiction)
+            } else {
+                RecoursJurisdictionRules.isRecoursSourceJurisdiction(record.jurisdiction)
+            }
+        }
+        if (eligibleCases.isEmpty()) {
+            toast(
+                if (isAppeal) {
+                    languageText("Aucun dossier admissible à l'appel", "لا توجد ملفات مؤهلة للاستئناف")
+                } else {
+                    languageText("Aucun dossier admissible au recours", "لا توجد ملفات مؤهلة للطعن")
+                }
+            )
+            return
+        }
+
+        var selectedCase: CaseRecord? = null
+        val options = eligibleCases.map { record ->
+            "${displayCaseNumber(record)} · ${displayChoice(record.jurisdiction)} · ${displayClientName(record.client)}"
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(dropdownField(
+                languageText("Dossier", "الملف"),
+                languageText("Choisir un dossier", "اختر ملفا"),
+                options
+            ) { selectedCase = eligibleCases.getOrNull(it) })
+        }
+        val dialog = PopupDialogBuilder(this)
+            .setTitle(languageText("2/3 · Choisir le dossier", "2/3 · اختر الملف"))
+            .setView(form)
+            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+            .setPositiveButton(languageText("Suivant", "التالي"), null)
+            .create()
+        dialog.setOnShowListener {
+            styleTheme2Dialog(dialog)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val target = selectedCase
+                if (target == null) {
+                    toast(languageText("Aucun dossier sélectionné", "لم يتم اختيار ملف"))
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                val createProcedure = {
+                    showRecoursAudienceDialog(
+                        record = target,
+                        allowCustomParties = true,
+                        isAppeal = isAppeal,
+                        initialSourceCase = target
+                    )
+                }
+                if (recoursDeadline(target)?.let { it <= System.currentTimeMillis() } == true) {
+                    val expiredDialog = PopupDialogBuilder(this@MainActivity)
+                        .setTitle(languageText("Deadline expired", "انتهى الأجل"))
+                        .setMessage(languageText(
+                            "The deadline has expired. Do you still want to record this ${if (isAppeal) "appeal" else "recours"}?",
+                            "انتهى الأجل. هل تريد تسجيل ${if (isAppeal) "هذا الاستئناف" else "هذا الطعن"} رغم ذلك؟"
+                        ))
+                        .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+                        .setPositiveButton(languageText("Continuer", "متابعة")) { _, _ -> createProcedure() }
+                        .create()
+                    expiredDialog.setOnShowListener { styleTheme2Dialog(expiredDialog) }
+                    expiredDialog.show()
+                } else {
+                    createProcedure()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun openDigitalPlatform() {
@@ -7479,6 +7611,15 @@ class MainActivity : Activity() {
             listOf(parts.second, parts.first).filter { it.isNotBlank() }.joinToString(" ")
         }
     }
+
+    private fun displayProcedurePartyRole(role: String, isAppeal: Boolean): String =
+        if (isAppeal) {
+            displayCasePosition(role)
+        } else if (role == "appellant") {
+            languageText("Demandeur au recours", "طاعن")
+        } else {
+            languageText("Défendeur au recours", "مطعون ضده")
+        }
 
     private fun displayCasePosition(value: String): String {
         val returnPosition = value.split(":", limit = 3)
@@ -11661,11 +11802,21 @@ class MainActivity : Activity() {
                         gravity = Gravity.CENTER
                         maxLines = 2
                     }, marginParams(0, 4, 0, 0))
+                    recoursAudiences.firstOrNull { it.sourceCaseKey == caseKey(record) }?.let { procedure ->
+                        val relation = if (procedure.isAppeal) {
+                            languageText("Appel formé sur ce dossier", "مستأنف فيها")
+                        } else {
+                            languageText("Recours formé sur ce dossier", "مطعون فيها")
+                        }
+                        addView(label(relation, 15, gold, true).apply {
+                            gravity = Gravity.CENTER
+                        }, marginParams(0, 5, 0, 0))
+                    }
                 }
                 setOnClickListener { openCaseDetails(record) }
             }
             val displayedCard = if (archived) wrapCardWithInfoButton(card, record) else card
-            container.addView(displayedCard, fixedCardLayout(0, if (archived) 220 else 170, 10))
+            container.addView(displayedCard, fixedCardLayout(0, if (archived) 250 else 170, 10))
         }
     }
 
@@ -12362,6 +12513,24 @@ class MainActivity : Activity() {
                     "تاريخ مداولة الملف الأصلي",
                     record.originalDeliberationDate
                 ), marginParams(0, 0, 0, 12))
+            }
+            if (isLinkedAppealCase(record)) {
+                caseRecords.firstOrNull {
+                    caseKey(it) == "${record.originalCaseNumber}-${record.originalCaseYear}"
+                }?.let { original ->
+                    addView(centeredInfo(
+                        "Original case details",
+                        "تفاصيل الملف الأصلي",
+                        listOf(
+                            displayCaseNumber(original),
+                            original.title,
+                            displayClientName(original.client),
+                            displayAdverseName(original),
+                            displayChoice(original.jurisdiction),
+                            displayChoice(original.type)
+                        ).filter(String::isNotBlank).joinToString("\n")
+                    ), marginParams(0, 0, 0, 12))
+                }
             }
             if (record.clientPosition.isNotBlank()) {
                 addView(centeredInfo(

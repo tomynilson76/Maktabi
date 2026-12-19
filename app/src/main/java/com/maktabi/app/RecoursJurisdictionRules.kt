@@ -9,6 +9,46 @@ internal enum class ClosedCaseDeadlineProcedure {
 }
 
 internal object RecoursJurisdictionRules {
+    fun isAppealSourceJurisdiction(jurisdiction: String): Boolean {
+        val normalized = normalize(jurisdiction)
+        val criminalAppealCourt = normalized.contains("محكمة الجنايات الاستئنافية") ||
+            normalized.contains("tribunal criminel d'appel") ||
+            normalized.contains("tribunal criminel d appel") ||
+            normalized.contains("criminal court of appeal")
+        if (criminalAppealCourt) return true
+
+        val isAdministrativeAppealCourt =
+            normalized.contains("محكمة ادارية استئنافية") ||
+                normalized.contains("cour administrative d'appel") ||
+                normalized.contains("cour administrative d appel") ||
+                normalized.contains("cour administrative appeal")
+        val isSupremeOrCouncil = normalized.contains("محكمة عليا") ||
+            normalized.contains("cour supreme") ||
+            normalized.contains("مجلس")
+        val isAppealLevel = normalized.contains("استئناف") ||
+            normalized.contains("استئنافي") ||
+            normalized.contains("d'appel") ||
+            normalized.contains("d appel") ||
+            normalized.contains("appeal")
+        return (normalized.contains("محكمة") || normalized.contains("tribunal")) &&
+            !isAdministrativeAppealCourt && !isSupremeOrCouncil && !isAppealLevel
+    }
+
+    fun isRecoursSourceJurisdiction(jurisdiction: String): Boolean {
+        val normalized = normalize(jurisdiction)
+        val council = normalized.contains("مجلس") && !normalized.contains("مجلس الدولة")
+        val administrativeAppealCourt =
+            normalized.contains("محكمة ادارية استئنافية") ||
+                normalized.contains("cour administrative d'appel") ||
+                normalized.contains("cour administrative d appel") ||
+                normalized.contains("cour administrative appeal")
+        val criminalAppealCourt = normalized.contains("محكمة الجنايات الاستئنافية") ||
+            normalized.contains("tribunal criminel d'appel") ||
+            normalized.contains("tribunal criminel d appel") ||
+            normalized.contains("criminal court of appeal")
+        return council || administrativeAppealCourt || criminalAppealCourt
+    }
+
     fun closedCaseDeadlineProcedure(jurisdiction: String): ClosedCaseDeadlineProcedure? {
         val normalized = normalize(jurisdiction)
         if (normalized.isBlank()) return null

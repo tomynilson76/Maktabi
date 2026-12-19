@@ -37,8 +37,15 @@ internal object AppealPartyParser {
 
     private fun normalizeRole(value: String): String? {
         val normalized = normalize(value)
-        val appellantRoles = listOf("Appelant", "Appelante", "مستأنف", "مستأنفة", "طاعن").map(::normalize)
-        val respondentRoles = listOf("Intimé", "Intimée", "مستأنف ضده", "مطعون ضده").map(::normalize)
+        val appellantRoles = listOf("Appelant", "Appelante", "مستأنف", "مستأنفة", "طاعن", "طاعنة").map(::normalize)
+        val respondentRoles = listOf(
+            "Intimé",
+            "Intimée",
+            "مستأنف ضده",
+            "مستأنف ضدها",
+            "مطعون ضده",
+            "مطعون ضدها"
+        ).map(::normalize)
         return when {
             normalized in appellantRoles -> "appellant"
             normalized in respondentRoles -> "respondent"
