@@ -11,6 +11,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
 
 internal class FirestoreAccountSync(
@@ -54,6 +55,7 @@ internal class FirestoreAccountSync(
     private var retryAttempt = 0
     private var lastErrorText = ""
     private var lastErrorAt = 0L
+    private var manualSyncInProgress = false
 
     private val uploadRunnable = Runnable { uploadLatest() }
     private val bootstrapRetryRunnable = Runnable { bootstrapIfNeeded() }
@@ -92,6 +94,115 @@ internal class FirestoreAccountSync(
             }
             handleServerSnapshot(snapshot)
         }
+    }
+
+    fun synchronizeNow(onComplete: (Exception?) -> Unit) {
+        if (closed) {
+            onComplete(IllegalStateException("Cloud synchronization is not active."))
+            return
+        }
+        if (manualSyncInProgress || uploadInProgress || remoteApplyInProgress ||
+            bootstrapInProgress || initialMergeInProgress
+        ) {
+            onComplete(IllegalStateException("A cloud synchronization is already in progress."))
+            return
+        }
+        manualSyncInProgress = true
+        fun complete(error: Exception?) {
+            manualSyncInProgress = false
+            onComplete(error)
+        }
+        document.get(Source.SERVER)
+            .addOnSuccessListener { snapshot ->
+                if (closed) {
+                    complete(IllegalStateException("Cloud synchronization stopped before it finished."))
+                    return@addOnSuccessListener
+                }
+                val cloudData = try {
+                    if (snapshot.exists()) readCloudData(snapshot) else null
+                } catch (error: Exception) {
+                    reportError(error)
+                    complete(error)
+                    return@addOnSuccessListener
+                }
+                val localTask = try {
+                    syncFiles.uploadSnapshot(account.all)
+                } catch (error: Exception) {
+                    reportError(error)
+                    complete(error)
+                    return@addOnSuccessListener
+                }
+                localTask
+                    .addOnSuccessListener { localData ->
+                        if (closed) {
+                            complete(IllegalStateException("Cloud synchronization stopped before it finished."))
+                            return@addOnSuccessListener
+                        }
+                        if (cloudData == null) {
+                            writeManualSnapshot(localData, ::complete)
+                            return@addOnSuccessListener
+                        }
+                        when {
+                            localData == cloudData -> {
+                                markReady(cloudData)
+                                complete(null)
+                            }
+                            initialized && !conflictPaused && lastCloudData != null && localData == lastCloudData -> {
+                                applyCloudData(cloudData, onComplete = ::complete)
+                            }
+                            initialized && !conflictPaused && lastCloudData != null && cloudData == lastCloudData -> {
+                                writeManualSnapshot(localData, ::complete)
+                            }
+                            else -> {
+                                val merged = FirestoreSyncMerge.merge(localData, cloudData, deviceId)
+                                applyCloudData(merged, cloudBaseline = cloudData, onComplete = ::complete)
+                            }
+                        }
+                    }
+                    .addOnFailureListener { error ->
+                        reportError(error)
+                        complete(error)
+                    }
+            }
+            .addOnFailureListener { error ->
+                reportError(error)
+                complete(error)
+            }
+    }
+
+    private fun writeManualSnapshot(data: Map<String, Any>, onComplete: (Exception?) -> Unit) {
+        firestore.runTransaction { transaction: Transaction ->
+            val snapshot = transaction.get(document)
+            val cloudData = if (snapshot.exists()) readCloudData(snapshot) else emptyMap()
+            val mergedData = when {
+                !snapshot.exists() -> data
+                cloudData == data -> cloudData
+                else -> FirestoreSyncMerge.merge(data, cloudData, deviceId)
+            }
+            if (!snapshot.exists() || mergedData != cloudData) {
+                transaction.set(document, cloudDocument(mergedData))
+            }
+            mergedData
+        }
+            .addOnSuccessListener {
+                if (it == data) {
+                    markReady(it)
+                    try {
+                        localDirty = localSnapshot() != it
+                        if (localDirty) queueUpload(0)
+                        onComplete(null)
+                    } catch (error: Exception) {
+                        reportError(error)
+                        onComplete(error)
+                    }
+                } else {
+                    applyCloudData(it, cloudBaseline = it, onComplete = onComplete)
+                }
+            }
+            .addOnFailureListener { error ->
+                reportError(error)
+                onComplete(error)
+            }
     }
 
     private fun handleServerSnapshot(snapshot: DocumentSnapshot) {
@@ -246,9 +357,19 @@ internal class FirestoreAccountSync(
 
     private fun applyCloudData(
         cloudData: Map<String, Any>,
-        cloudBaseline: Map<String, Any> = cloudData
+        cloudBaseline: Map<String, Any> = cloudData,
+        onComplete: ((Exception?) -> Unit)? = null
     ) {
-        if (closed || remoteApplyInProgress) return
+        if (closed || remoteApplyInProgress) {
+            onComplete?.invoke(IllegalStateException("A cloud update is already being applied."))
+            return
+        }
+        var completionSent = false
+        fun complete(error: Exception?) {
+            if (completionSent) return
+            completionSent = true
+            onComplete?.invoke(error)
+        }
         remoteApplyInProgress = true
         val restoreTask = try {
             syncFiles.restoreSnapshot(cloudData, account.all)
@@ -256,6 +377,7 @@ internal class FirestoreAccountSync(
             remoteApplyInProgress = false
             conflictPaused = true
             reportError(error)
+            complete(error)
             handler.postDelayed({
                 if (!closed) {
                     conflictPaused = false
@@ -302,6 +424,7 @@ internal class FirestoreAccountSync(
                     }
                     onRemoteDataApplied()
                     if (localDirty) queueUpload(0)
+                    complete(null)
                     pendingRemoteSnapshot?.also {
                         pendingRemoteSnapshot = null
                         handleServerSnapshot(it)
@@ -309,6 +432,7 @@ internal class FirestoreAccountSync(
                 } catch (error: Exception) {
                     conflictPaused = true
                     reportError(error)
+                    complete(error)
                     handler.postDelayed({
                         if (!closed) {
                             conflictPaused = false
@@ -321,6 +445,7 @@ internal class FirestoreAccountSync(
                 remoteApplyInProgress = false
                 conflictPaused = true
                 reportError(error)
+                complete(error)
                 handler.postDelayed({
                     if (!closed) {
                         conflictPaused = false

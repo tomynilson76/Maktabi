@@ -102,7 +102,10 @@ class FirestoreSyncCodecTest {
             "demandes" to """[{"text":"Request","date":"2026-12-13"}]""",
             "tribunalSchedule" to """{"Monday":{"entries": []}}""",
             "payments" to """[{"caseNumber":"5007","amount":1000}]""",
-            "complaints" to """[{"number":"22","year":"26"}]"""
+            "complaints" to """[{"number":"22","year":"26"}]""",
+            "clientNumbers" to """{"Client":"0550000000"}""",
+            "digitalPlatformUsername" to "lawyer@example.com",
+            "digitalPlatformPassword" to "platform-secret"
         )
 
         assertEquals(input, FirestoreSyncCodec.decode(FirestoreSyncCodec.encode(input)))
