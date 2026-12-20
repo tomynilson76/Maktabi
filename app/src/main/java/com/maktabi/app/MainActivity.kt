@@ -5966,7 +5966,13 @@ class MainActivity : Activity() {
         }
 
         val isAppealWaitingForSchedule = isAppeal
-        val jurisdictionOptions = if (isAppeal) {
+        val jurisdictionOptions = if (standaloneProcedure && isAppeal) {
+            listOf(
+                "Cour    مجلس",
+                "Cour administrative d'appel    محكمة إدارية استئنافية",
+                "Tribunal criminel d'appel    محكمة الجنايات الاستئنافية"
+            )
+        } else if (isAppeal) {
             listOf(nextAppealJurisdiction(record))
         } else if (isCriminalAppealCase(record)) {
             listOf(nextRecoursJurisdiction(record))
@@ -9046,7 +9052,8 @@ class MainActivity : Activity() {
             }
             threshold = 0
             inputType = InputType.TYPE_NULL
-            isFocusable = false
+            isFocusable = true
+            isFocusableInTouchMode = true
             setOnDismissListener {
                 if (text.isNullOrBlank() && committedIndex in displayOptions.indices) {
                     setText(displayOptions[committedIndex], false)
@@ -9056,7 +9063,8 @@ class MainActivity : Activity() {
                 ?: setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0)
             setOnClickListener {
                 setText("", false)
-                showDropDown()
+                requestFocus()
+                post { showDropDown() }
             }
             setOnItemClickListener { _, _, position, _ ->
                 val selected = options[position]
