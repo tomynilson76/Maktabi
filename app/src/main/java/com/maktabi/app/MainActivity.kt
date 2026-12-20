@@ -5944,6 +5944,7 @@ class MainActivity : Activity() {
         isAppeal: Boolean = false,
         initialSourceCase: CaseRecord? = null,
         standaloneProcedure: Boolean = false,
+        allowStandaloneOptions: Boolean = standaloneProcedure,
         procedureTitle: String? = null,
         wizardBack: (() -> Unit)? = null
     ) {
@@ -5966,7 +5967,7 @@ class MainActivity : Activity() {
         }
 
         val isAppealWaitingForSchedule = isAppeal
-        val jurisdictionOptions = if (standaloneProcedure && isAppeal) {
+        val jurisdictionOptions = if (allowStandaloneOptions && isAppeal) {
             listOf(
                 "Cour    مجلس",
                 "Cour administrative d'appel    محكمة إدارية استئنافية",
@@ -5984,23 +5985,23 @@ class MainActivity : Activity() {
             normalizeJurisdiction(displayChoice(it)) == normalizeJurisdiction(displayChoice(record.type)) ||
                 normalizeJurisdiction(it) == normalizeJurisdiction(record.type)
         } ?: record.type.takeIf { it.isNotBlank() } ?: allTypeOptions.first()
-        val typeOptions = if (standaloneProcedure) {
+        val typeOptions = if (allowStandaloneOptions) {
             allTypeOptions
         } else {
             listOf(record.type.ifBlank { selectedTypeOption })
         }
         val algerCapital = algeriaWilayas.first { it.startsWith("16 ") }
         val wilayaOptions = when {
-            !standaloneProcedure -> listOf(record.wilaya.ifBlank { algerCapital })
+            !allowStandaloneOptions -> listOf(record.wilaya.ifBlank { algerCapital })
             !isAppeal -> listOf(algerCapital)
             else -> algeriaWilayas
         }
         var selectedJurisdiction = jurisdictionOptions.firstOrNull() ?: ""
-        var selectedType = typeOptions.first()
-        var selectedWilaya = if (!standaloneProcedure) {
-            record.wilaya.ifBlank { algerCapital }
-        } else {
-            wilayaOptions.firstOrNull().orEmpty()
+        var selectedType = selectedTypeOption
+        var selectedWilaya = when {
+            !allowStandaloneOptions -> record.wilaya.ifBlank { algerCapital }
+            isAppeal -> record.wilaya.ifBlank { wilayaOptions.firstOrNull().orEmpty() }
+            else -> wilayaOptions.firstOrNull().orEmpty()
         }
         var selectedSourceCase: CaseRecord? = initialSourceCase
         var includeProsecution = false
@@ -6019,7 +6020,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, recourseNumberOptions))
             threshold = 1
-            if (isAppealWaitingForSchedule && !standaloneProcedure) visibility = View.GONE
+            if (isAppealWaitingForSchedule && !allowStandaloneOptions) visibility = View.GONE
             if (standaloneProcedure) setText(record.number)
         }
         data class PartyControls(
@@ -7120,6 +7121,7 @@ class MainActivity : Activity() {
                     isAppeal = isAppeal,
                     initialSourceCase = source,
                     standaloneProcedure = source == null,
+                    allowStandaloneOptions = true,
                     procedureTitle = procedureTitle,
                     wizardBack = {
                         showNewRecoursBasicsDialog(
