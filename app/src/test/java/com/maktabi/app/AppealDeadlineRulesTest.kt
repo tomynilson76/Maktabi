@@ -5,7 +5,7 @@ import org.junit.Test
 
 class AppealDeadlineRulesTest {
     @Test
-    fun civilCasesKeepThirtyDayDeadlineAtBothCourtLevels() {
+    fun nonCriminalCasesKeepThirtyDayDeadlineAtBothCourtLevels() {
         assertEquals(
             30,
             AppealDeadlineRules.deadlineDays("Civil    مدني", "Tribunal    محكمة", 10)
@@ -13,6 +13,14 @@ class AppealDeadlineRulesTest {
         assertEquals(
             30,
             AppealDeadlineRules.deadlineDays("Civil    مدني", "Cour    مجلس", 8)
+        )
+        assertEquals(
+            30,
+            AppealDeadlineRules.deadlineDays("Commercial    تجاري", "Tribunal    محكمة", 10)
+        )
+        assertEquals(
+            30,
+            AppealDeadlineRules.deadlineDays("Other    غير ذلك", "Cour    مجلس", 8)
         )
     }
 
@@ -26,6 +34,14 @@ class AppealDeadlineRulesTest {
             8,
             AppealDeadlineRules.deadlineDays("Délits    جنح", "Cour    مجلس", 8)
         )
+        assertEquals(
+            10,
+            AppealDeadlineRules.deadlineDays("Mineurs    أحداث", "Tribunal    محكمة", 10)
+        )
+        assertEquals(
+            8,
+            AppealDeadlineRules.deadlineDays("Criminal    جنايات", "Cour    مجلس", 8)
+        )
     }
 
     @Test
@@ -38,6 +54,33 @@ class AppealDeadlineRulesTest {
         val deadline = AppealDeadlineRules.deadline("18/05/2026", null, false, days)
 
         assertEquals("17/06/2026", AppealDeadlineRules.formatDate(deadline!!))
+    }
+
+    @Test
+    fun absentCriminalCasesStartTheTenOrEightDayPeriodAtNotification() {
+        val tribunalDays = AppealDeadlineRules.deadlineDays("Mineurs    أحداث", "محكمة", 10)
+        val councilDays = AppealDeadlineRules.deadlineDays("Criminel    جنايات", "مجلس", 8)
+
+        assertEquals(
+            "15/01/2026",
+            AppealDeadlineRules.formatDate(
+                AppealDeadlineRules.deadline("01/01/2026", "05/01/2026", true, tribunalDays)!!
+            )
+        )
+        assertEquals(
+            "13/01/2026",
+            AppealDeadlineRules.formatDate(
+                AppealDeadlineRules.deadline("01/01/2026", "05/01/2026", true, councilDays)!!
+            )
+        )
+    }
+
+    @Test
+    fun absentNonCriminalCasesUseThirtyDaysFromNotification() {
+        val days = AppealDeadlineRules.deadlineDays("Commercial    تجاري", "مجلس", 8)
+        val deadline = AppealDeadlineRules.deadline("01/01/2026", "05/01/2026", true, days)
+
+        assertEquals("04/02/2026", AppealDeadlineRules.formatDate(deadline!!))
     }
 
     @Test

@@ -40,6 +40,30 @@ class FirestoreSyncCodecTest {
     }
 
     @Test
+    fun neverUploadsOrRestoresDigitalPlatformPasswords() {
+        val encoded = FirestoreSyncCodec.encode(
+            mapOf(
+                "digitalPlatformUsername" to "lawyer@example.com",
+                "digitalPlatformPassword" to "legacy-plaintext"
+            )
+        )
+        val decoded = FirestoreSyncCodec.decode(
+            encoded + (
+                "digitalPlatformPassword" to mapOf(
+                    "type" to "string",
+                    "value" to "legacy-plaintext"
+                )
+            )
+        )
+
+        assertEquals(
+            mapOf("digitalPlatformUsername" to "lawyer@example.com"),
+            decoded
+        )
+        assertFalse(encoded.containsKey("digitalPlatformPassword"))
+    }
+
+    @Test
     fun rejectsUnsupportedPreferenceValues() {
         val error = assertThrows(IllegalArgumentException::class.java) {
             FirestoreSyncCodec.encode(mapOf("unexpected" to byteArrayOf(1, 2, 3)))
@@ -104,8 +128,7 @@ class FirestoreSyncCodecTest {
             "payments" to """[{"caseNumber":"5007","amount":1000}]""",
             "complaints" to """[{"number":"22","year":"26"}]""",
             "clientNumbers" to """{"Client":"0550000000"}""",
-            "digitalPlatformUsername" to "lawyer@example.com",
-            "digitalPlatformPassword" to "platform-secret"
+            "digitalPlatformUsername" to "lawyer@example.com"
         )
 
         assertEquals(input, FirestoreSyncCodec.decode(FirestoreSyncCodec.encode(input)))

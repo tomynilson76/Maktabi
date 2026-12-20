@@ -422,11 +422,12 @@ class MainActivity : Activity() {
     private var lastBackPressAt = 0L
     private val authAccount: SharedPreferences by lazy { getSharedPreferences("maktabi_auth", MODE_PRIVATE) }
     private lateinit var account: SharedPreferences
+    private val encryptedLocalCredentials by lazy { EncryptedLocalCredentialStore(applicationContext) }
     private var firestoreAccountSync: FirestoreAccountSync? = null
     private var pendingDeleteAfterBackup = false
     private val lawyerUpdatesUrl = "https://www.facebook.com/profile.php?id=100070129085635"
     private val algeriaWilayas = listOf(
-        "01 Adrar    أدرار", "02 Chlef    الشلف", "03 Laghouat    الأغواط", "04 Oum El Bouaghi    أم البواقي", "05 Batna    باتنة", "06 Béjaïa    بجاية", "07 Biskra    بسكرة", "08 Béchar    بشار", "09 Blida    البليدة", "10 Bouira    البويرة", "11 Tamanrasset    تمنراست", "12 Tébessa    تبسة", "13 Tlemcen    تلمسان", "14 Tiaret    تيارت", "15 Tizi Ouzou    تيزي وزو", "16 Alger    الجزائر", "17 Djelfa    الجلفة", "18 Jijel    جيجل", "19 Sétif    سطيف", "20 Saïda    سعيدة", "21 Skikda    سكيكدة", "22 Sidi Bel Abbès    سيدي بلعباس", "23 Annaba    عنابة", "24 Guelma    قالمة", "25 Constantine    قسنطينة", "26 Médéa    المدية", "27 Mostaganem    مستغانم", "28 M'Sila    المسيلة", "29 Mascara    معسكر", "30 Ouargla    ورقلة", "31 Oran    وهران", "32 El Bayadh    البيض", "33 Illizi    إيليزي", "34 Bordj Bou Arréridj    برج بوعريريج", "35 Boumerdès    بومرداس", "36 El Tarf    الطارف", "37 Tindouf    تندوف", "38 Tissemsilt    تيسمسilt", "39 El Oued    الوادي", "40 Khenchela    خنشلة", "41 Souk Ahras    سوق أهراس", "42 Tipaza    تيبازة", "43 Mila    ميلة", "44 Aïn Defla    عين الدفلى", "45 Naâma    النعامة", "46 Aïn Témouchent    عين تموشنت", "47 Ghardaïa    غرداية", "48 Relizane    غليزان", "49 Timimoun    تيميمون", "50 Bordj Badji Mokhtar    برج باجي مختار", "51 Ouled Djellal    أولاد جلال", "52 Béni Abbès    بني عباس", "53 In Salah    عين صالح", "54 In Guezzam    عين قزام", "55 Touggourt    تقرت", "56 Djanet    جانت", "57 El Meghaier    المغير", "58 El Meniaa    المنيعة"
+        "01 Adrar    أدرار", "02 Chlef    الشلف", "03 Laghouat    الأغواط", "04 Oum El Bouaghi    أم البواقي", "05 Batna    باتنة", "06 Béjaïa    بجاية", "07 Biskra    بسكرة", "08 Béchar    بشار", "09 Blida    البليدة", "10 Bouira    البويرة", "11 Tamanrasset    تمنراست", "12 Tébessa    تبسة", "13 Tlemcen    تلمسان", "14 Tiaret    تيارت", "15 Tizi Ouzou    تيزي وزو",         "16 Alger    الجزائر العاصمة", "17 Djelfa    الجلفة", "18 Jijel    جيجل", "19 Sétif    سطيف", "20 Saïda    سعيدة", "21 Skikda    سكيكدة", "22 Sidi Bel Abbès    سيدي بلعباس", "23 Annaba    عنابة", "24 Guelma    قالمة", "25 Constantine    قسنطينة", "26 Médéa    المدية", "27 Mostaganem    مستغانم", "28 M'Sila    المسيلة", "29 Mascara    معسكر", "30 Ouargla    ورقلة", "31 Oran    وهران", "32 El Bayadh    البيض", "33 Illizi    إيليزي", "34 Bordj Bou Arréridj    برج بوعريريج", "35 Boumerdès    بومرداس", "36 El Tarf    الطارف", "37 Tindouf    تندوف", "38 Tissemsilt    تيسمسilt", "39 El Oued    الوادي", "40 Khenchela    خنشلة", "41 Souk Ahras    سوق أهراس", "42 Tipaza    تيبازة", "43 Mila    ميلة", "44 Aïn Defla    عين الدفلى", "45 Naâma    النعامة", "46 Aïn Témouchent    عين تموشنت", "47 Ghardaïa    غرداية", "48 Relizane    غليزان", "49 Timimoun    تيميمون", "50 Bordj Badji Mokhtar    برج باجي مختار", "51 Ouled Djellal    أولاد جلال", "52 Béni Abbès    بني عباس", "53 In Salah    عين صالح", "54 In Guezzam    عين قزام", "55 Touggourt    تقرت", "56 Djanet    جانت", "57 El Meghaier    المغير", "58 El Meniaa    المنيعة"
     )
 
     class TabSwipeLayout(context: android.content.Context, attrs: android.util.AttributeSet? = null) : LinearLayout(context, attrs) {
@@ -1020,6 +1021,7 @@ class MainActivity : Activity() {
 
     private fun useAuthAccount() {
         account = authAccount
+        migrateLegacyDigitalPlatformPassword()
     }
 
     private fun startFirestoreAccountSync() {
@@ -1280,7 +1282,7 @@ class MainActivity : Activity() {
         val legacyAccount = getSharedPreferences("maktabi_account", MODE_PRIVATE)
         if (!userAccount.contains("cases") && legacyAccount.getString("email", "").equals(email.trim(), true)) {
             val editor = userAccount.edit()
-            listOf("cases", "updates", "caseAttachments", "lawDocuments", "sharedPosts", "workSchedule", "tribunalSchedule", "criminalSchedule", "activityReminders", "first", "last", "email", "phone", "photo", "impots", "casnos", "subscriptions", "rent", "impotsStartDate", "casnosStartDate", "subscriptionsStartDate", "rentStartDate", "impotsPayments", "casnosPayments", "subscriptionsPayments", "rentPayments", "lawyerCategory", "professionalCardNumber", "oathDate", "textScale", "facebookConsent").forEach { name ->
+            listOf("cases", "updates", "caseAttachments", "lawDocuments", "sharedPosts", "workSchedule", "tribunalSchedule", "criminalSchedule", "activityReminders", "first", "last", "email", "phone", "photo", "impots", "casnos", "subscriptions", "rent", "impotsStartDate", "casnosStartDate", "subscriptionsStartDate", "rentStartDate", "impotsPayments", "casnosPayments", "subscriptionsPayments", "rentPayments", "lawyerCategory", "professionalCardNumber", "digitalPlatformUsername", "oathDate", "textScale", "facebookConsent").forEach { name ->
                 if (legacyAccount.contains(name)) {
                     when (legacyAccount.all[name]) {
                         is String -> editor.putString(name, legacyAccount.getString(name, ""))
@@ -1292,6 +1294,103 @@ class MainActivity : Activity() {
             editor.apply()
         }
         account = userAccount
+        migrateLegacyDigitalPlatformPassword()
+        if (legacyAccount.getString("email", "").equals(email.trim(), true)) {
+            migrateLegacyDigitalPlatformPassword(legacyAccount)
+        }
+    }
+
+    private fun digitalPlatformPasswordKey(): String =
+        "digitalPlatformPassword:${normalizeEmailKey(account.getString("email", "").orEmpty())}"
+
+    private fun migrateLegacyDigitalPlatformPassword(source: SharedPreferences = account) {
+        val legacyPassword = source.getString("digitalPlatformPassword", null) ?: return
+        try {
+            if (encryptedLocalCredentials.get(digitalPlatformPasswordKey()) == null &&
+                legacyPassword.isNotEmpty()
+            ) {
+                encryptedLocalCredentials.put(digitalPlatformPasswordKey(), legacyPassword)
+            }
+        } catch (error: java.security.GeneralSecurityException) {
+            discardLegacyDigitalPlatformPassword(source, error)
+            return
+        } catch (error: java.io.IOException) {
+            discardLegacyDigitalPlatformPassword(source, error)
+            return
+        } catch (error: IllegalArgumentException) {
+            discardLegacyDigitalPlatformPassword(source, error)
+            return
+        } catch (error: IllegalStateException) {
+            discardLegacyDigitalPlatformPassword(source, error)
+            return
+        }
+        if (!source.edit().remove("digitalPlatformPassword").commit()) {
+            showTransientMessage(
+                "The saved platform password could not be removed from unencrypted storage.",
+                "تعذر حذف كلمة مرور المنصة من التخزين غير المشفر.",
+                success = false
+            )
+        }
+    }
+
+    private fun discardLegacyDigitalPlatformPassword(source: SharedPreferences, error: Exception) {
+        val removed = source.edit().remove("digitalPlatformPassword").commit()
+        val detail = error.localizedMessage?.let { " $it" }.orEmpty()
+        val message = if (removed) {
+            "The saved platform password could not be encrypted and was removed. Please enter it again.$detail"
+        } else {
+            "The saved platform password could not be encrypted or removed. Please remove it from the profile.$detail"
+        }
+        showTransientMessage(
+            message,
+            if (removed) "تعذر تشفير كلمة مرور المنصة، وتم حذفها. يرجى إدخالها مجددا.$detail"
+            else "تعذر تشفير كلمة مرور المنصة أو حذفها. يرجى حذفها من الملف الشخصي.$detail",
+            success = false
+        )
+    }
+
+    private fun readDigitalPlatformPassword(): String = try {
+        encryptedLocalCredentials.get(digitalPlatformPasswordKey()).orEmpty()
+    } catch (error: java.security.GeneralSecurityException) {
+        reportDigitalPlatformCredentialReadError(error)
+        ""
+    } catch (error: java.io.IOException) {
+        reportDigitalPlatformCredentialReadError(error)
+        ""
+    } catch (error: IllegalArgumentException) {
+        reportDigitalPlatformCredentialReadError(error)
+        ""
+    } catch (error: IllegalStateException) {
+        reportDigitalPlatformCredentialReadError(error)
+        ""
+    }
+
+    private fun reportDigitalPlatformCredentialReadError(error: Exception) {
+        val detail = error.localizedMessage?.let { " $it" }.orEmpty()
+        showTransientMessage(
+            "Could not read the encrypted platform password. Enter it again.$detail",
+            "تعذرت قراءة كلمة مرور المنصة المشفرة. يرجى إدخالها مجددا.$detail",
+            success = false
+        )
+    }
+
+    private fun saveDigitalPlatformPassword(value: String): Boolean {
+        return try {
+            encryptedLocalCredentials.put(digitalPlatformPasswordKey(), value)
+            true
+        } catch (error: java.security.GeneralSecurityException) {
+            reportDigitalPlatformCredentialReadError(error)
+            false
+        } catch (error: java.io.IOException) {
+            reportDigitalPlatformCredentialReadError(error)
+            false
+        } catch (error: IllegalArgumentException) {
+            reportDigitalPlatformCredentialReadError(error)
+            false
+        } catch (error: IllegalStateException) {
+            reportDigitalPlatformCredentialReadError(error)
+            false
+        }
     }
 
     private fun refreshCounts() {
@@ -2748,7 +2847,7 @@ class MainActivity : Activity() {
         val lawyerCategory = account.getString("lawyerCategory", "").orEmpty()
         val professionalCardNumber = account.getString("professionalCardNumber", "").orEmpty()
         val digitalPlatformUsername = account.getString("digitalPlatformUsername", "").orEmpty()
-        val digitalPlatformPassword = account.getString("digitalPlatformPassword", "").orEmpty()
+        val digitalPlatformPassword = readDigitalPlatformPassword()
         val oathDate = account.getString("oathDate", "").orEmpty()
         val activeCases = caseRecords.count { !it.disposed }
         val activeComplaints = complaintRecords.count { it.status == "En cours" }
@@ -3015,6 +3114,9 @@ class MainActivity : Activity() {
                             }
                             if (!validEmail(emailInput.text.toString().trim())) showTransientMessage("Email incorrect", "البريد الإلكتروني خاطئ")
                             else {
+                                if (!saveDigitalPlatformPassword(digitalPlatformPasswordInput.text.toString())) {
+                                    return@setOnClickListener
+                                }
                                 account.edit()
                                     .putString("first", firstInput.text.toString().trim())
                                     .putString("last", lastInput.text.toString().trim())
@@ -3024,7 +3126,7 @@ class MainActivity : Activity() {
                                     .putString("lawyerCategory", selectedLawyerCategory)
                                     .putString("professionalCardNumber", professionalCardInput.text.toString().trim())
                                     .putString("digitalPlatformUsername", digitalPlatformUsernameInput.text.toString().trim())
-                                    .putString("digitalPlatformPassword", digitalPlatformPasswordInput.text.toString())
+                                    .remove("digitalPlatformPassword")
                                     .putString("oathDate", oathDateSelector.second.tag as? String ?: "")
                                     .putString("impots", impotsInput.text.toString())
                                     .putString("casnos", casnosInput.text.toString())
@@ -4089,8 +4191,7 @@ class MainActivity : Activity() {
             .distinctBy { caseKey(it) }
         val newAppealAudiences = recoursAudiences.filter {
             !it.archived &&
-            !it.awaitingSchedule &&
-                (it.isAppeal || isTribunalToCourAppeal(it) || isSeparateAppealAudience(it)) &&
+                it.isAppeal && !it.awaitingSchedule &&
                 audienceDateKey(it.hearingDate)?.let { date -> date >= todayKey() } == true
         }
             .sortedBy { audienceDateKey(it.hearingDate) }
@@ -4118,10 +4219,8 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         val records = recoursRecords()
         val followUpAudiences = recoursAudiences.filter {
-            !it.archived && !it.awaitingSchedule &&
-                !it.isAppeal
+            !it.archived && !it.awaitingSchedule && !it.isAppeal
         }
-            .filter { audienceDateKey(it.hearingDate)?.let { date -> date >= todayKey() } == true }
         if (records.isEmpty() && followUpAudiences.isEmpty()) {
             addView(statCard("0", "Aucun recours actuellement", "لا يوجد طعون حاليا", muted), LinearLayout.LayoutParams(0, dp(170), 1f))
         } else {
@@ -4425,13 +4524,6 @@ class MainActivity : Activity() {
         setOnClickListener { showRecoursAudienceDetailsDialog(audience) }
     }
 
-    private fun isTribunalToCourAppeal(audience: RecoursAudience): Boolean {
-        val normalized = normalizeJurisdiction(audience.jurisdiction)
-        return (normalized.contains("cour") || normalized.contains("مجلس")) &&
-            !isUpperRecoursJurisdiction(audience.jurisdiction) &&
-            !normalized.contains("administratif") && !normalized.contains("اداري")
-    }
-
     private fun isUpperRecoursJurisdiction(jurisdiction: String): Boolean {
         return RecoursJurisdictionRules.isUpperRecoursJurisdiction(jurisdiction)
     }
@@ -4456,7 +4548,10 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
         textSize = 15f
         setPadding(dp(6), dp(6), dp(6), dp(6))
-        contentDescription = languageText("Rappel de recours", "تنبيه بموعد الطعن")
+        contentDescription = languageText(
+            "60-day deadline to file the recours memorandum",
+            "أجل 60 يوما لإيداع مذكرة الطعن"
+        )
         val deadline = followUpRecoursDeadline(audience.startDate)
         if (deadline == null) {
             text = audience.startDate
@@ -4472,24 +4567,36 @@ class MainActivity : Activity() {
                 val remaining = deadline - System.currentTimeMillis()
                 when (DeadlineDisplayRules.phase(remaining)) {
                     DeadlinePhase.EXPIRED -> {
-                        text = languageText("Délai expiré", "انتهى الأجل")
+                        text = languageText(
+                            "Deadline expired: file the recours memorandum",
+                            "انتهى أجل إيداع مذكرة الطعن"
+                        )
                         background = countdownBackground("countdown_button_followup_expired", Color.rgb(190, 52, 48))
                         clearAnimation()
                     }
                     DeadlinePhase.VERY_SOON -> {
-                        text = languageText("Très bientôt\n${formatCountdown(remaining)}", "قريبا جدا\n${formatCountdown(remaining)}")
+                        text = languageText(
+                            "Very soon: file the recours memorandum\n${formatCountdown(remaining)}",
+                            "قريبا جدا: إيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                        )
                         background = countdownBackground("countdown_button_very_soon", Color.rgb(190, 52, 48))
                         startPulseAnimation(this@apply)
                         postDelayed(this, 1000L)
                     }
                     DeadlinePhase.SOON -> {
-                        text = languageText("Bientôt\n${formatCountdown(remaining)}", "قريبا\n${formatCountdown(remaining)}")
+                        text = languageText(
+                            "Soon: file the recours memorandum\n${formatCountdown(remaining)}",
+                            "قريبا: إيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                        )
                         background = countdownBackground("countdown_button_soon", Color.rgb(218, 139, 31))
                         startPulseAnimation(this@apply)
                         postDelayed(this, 1000L)
                     }
                     DeadlinePhase.ALERT -> {
-                        text = languageText("Rappel\n${formatCountdown(remaining)}", "تنبيه\n${formatCountdown(remaining)}")
+                        text = languageText(
+                            "Reminder: file the recours memorandum\n${formatCountdown(remaining)}",
+                            "تنبيه لإيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                        )
                         background = countdownBackground("countdown_button_reminder", green)
                         startPulseAnimation(this@apply)
                         postDelayed(this, 1000L)
@@ -4887,20 +4994,13 @@ class MainActivity : Activity() {
 
     private fun closedCaseDeadlineProcedure(record: CaseRecord): ClosedCaseDeadlineProcedure? {
         if (!record.disposed || isReturnRequiredCase(record)) return null
-        val jurisdictionProcedure =
-            RecoursJurisdictionRules.closedCaseDeadlineProcedure(record.jurisdiction)
-        if (jurisdictionProcedure == ClosedCaseDeadlineProcedure.RECOURS &&
-            closedCaseIsAbsentJudgment(record) &&
-            isCourtEightDayAppealCase(record)
-        ) {
-            return ClosedCaseDeadlineProcedure.APPEAL
-        }
-        return jurisdictionProcedure
+        return RecoursJurisdictionRules.closedCaseDeadlineProcedure(record.jurisdiction)
     }
 
     private fun canAddAppealFromCase(record: CaseRecord): Boolean =
         record.disposed && !isReturnRequiredCase(record) &&
             !record.deadlineArchived && isAppealSourceCase(record) &&
+            !requiresOppositionBeforeAppeal(record) &&
             deliberationDate(record) != null &&
             (!isCivilAppealDeadlineCase(record) ||
                 !closedCaseIsAbsentJudgment(record) ||
@@ -4909,6 +5009,7 @@ class MainActivity : Activity() {
     private fun canAddRecoursFromCase(record: CaseRecord): Boolean =
         record.disposed && !isReturnRequiredCase(record) &&
             !record.deadlineArchived && isRecoursCase(record) &&
+            !requiresOppositionBeforeAppeal(record) &&
             deliberationDate(record) != null &&
             (!isCivilAppealDeadlineCase(record) ||
                 !closedCaseIsAbsentJudgment(record) ||
@@ -4945,12 +5046,6 @@ class MainActivity : Activity() {
                     it.id != audience.id && it.sourceCaseKey == caseKey(record)
                 }
         }
-    }
-
-    private fun isSeparateAppealAudience(audience: RecoursAudience): Boolean {
-        if (audience.isAppeal || audience.awaitingSchedule) return true
-        val sourceCase = caseRecords.firstOrNull { caseKey(it) == audience.sourceCaseKey } ?: return false
-        return isCriminalAppealDeadlineCase(sourceCase) && !closedCaseIsAbsentJudgment(sourceCase)
     }
 
     private fun isAppealSourceCase(record: CaseRecord): Boolean {
@@ -5021,7 +5116,11 @@ class MainActivity : Activity() {
         AppealDeadlineRules.isCivilAppealCase(record.type, record.jurisdiction)
 
     private fun requiresJudgmentMode(record: CaseRecord): Boolean =
-        isCriminalAppealCase(record) || isCivilAppealDeadlineCase(record)
+        if (AppealDeadlineRules.isCriminalProcedureType(record.type)) {
+            isCriminalAppealCase(record)
+        } else {
+            RecoursJurisdictionRules.closedCaseDeadlineProcedure(record.jurisdiction) != null
+        }
 
     private fun isCriminalAppealDeadlineCase(record: CaseRecord): Boolean {
         val jurisdiction = normalizeJurisdiction(record.jurisdiction)
@@ -5035,28 +5134,18 @@ class MainActivity : Activity() {
         val isTribunal = (jurisdiction.contains("tribunal") || jurisdiction.contains("محكمة")) &&
             !jurisdiction.contains("cour") &&
             !jurisdiction.contains("مجلس")
-        val isMisdemeanorOrContravention = isMisdemeanorOrContraventionType(type)
-        val isFirstInstanceCriminal = type.contains("جنايات") || type.contains("criminel")
+        val isCriminalType = AppealDeadlineRules.isCriminalProcedureType(type)
         val isCriminalAppealCourt = jurisdiction.contains("استئنافية") ||
             jurisdiction.contains("استئناف") ||
             jurisdiction.contains("d'appel") ||
             jurisdiction.contains("d appel") ||
             jurisdiction.contains("appeal")
         return isTribunal && !isExcludedCourt && !isCriminalAppealCourt &&
-            (isMisdemeanorOrContravention || isFirstInstanceCriminal)
+            isCriminalType
     }
 
     private fun isCourtEightDayAppealCase(record: CaseRecord): Boolean {
-        return RecoursJurisdictionRules.isCourtMisdemeanorAppealCase(record.jurisdiction, record.type)
-    }
-
-    private fun isMisdemeanorOrContraventionType(value: String): Boolean {
-        val type = normalizeJurisdiction(value)
-        return type.contains("جنح") ||
-            type.contains("مخالفات") ||
-            type.contains("delit") ||
-            type.contains("délit") ||
-            type.contains("contravention")
+        return RecoursJurisdictionRules.isCourtCriminalAppealCase(record.jurisdiction, record.type)
     }
 
     private fun isCriminalAppealCase(record: CaseRecord): Boolean =
@@ -5100,6 +5189,69 @@ class MainActivity : Activity() {
         return latestOppositionIndex <= latestJudgmentIndex
     }
 
+    private fun linkedOppositionCase(record: CaseRecord): CaseRecord? =
+        caseRecords.firstOrNull { child ->
+            child.originalCaseNumber == record.number &&
+                child.originalCaseYear.trim().takeLast(2) == record.year.trim().takeLast(2) &&
+                hasOppositionUpdate(child)
+        }
+
+    private fun linkedCaseFamily(record: CaseRecord): List<CaseRecord> {
+        val family = linkedMapOf(caseKey(record) to record)
+        val pending = mutableListOf(record)
+        while (pending.isNotEmpty()) {
+            val current = pending.removeAt(0)
+            val parent = caseRecords.firstOrNull {
+                it.number == current.originalCaseNumber &&
+                    it.year.trim().takeLast(2) == current.originalCaseYear.trim().takeLast(2)
+            }
+            val children = caseRecords.filter {
+                it.originalCaseNumber == current.number &&
+                    it.originalCaseYear.trim().takeLast(2) == current.year.trim().takeLast(2)
+            }
+            (listOfNotNull(parent) + children).forEach { linked ->
+                if (family.putIfAbsent(caseKey(linked), linked) == null) pending.add(linked)
+            }
+        }
+        return caseRecords.filter { caseKey(it) in family }
+    }
+
+    private fun linkedProcedureFolderView(record: CaseRecord): View? {
+        val family = linkedCaseFamily(record)
+        val familyKeys = family.mapTo(mutableSetOf(), ::caseKey)
+        val linkedAudiences = recoursAudiences.filter { it.sourceCaseKey in familyKeys }
+        if (family.size < 2 && linkedAudiences.isEmpty()) return null
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bilingualLabel(
+                "Linked procedure folder",
+                "ملف الإجراءات المرتبطة",
+                17,
+                green,
+                true
+            ), marginParams(0, 0, 0, 8))
+            family.filter { caseKey(it) != caseKey(record) }.forEach { related ->
+                addView(actionButton(
+                    "${displayCaseNumber(related)} · ${displayChoice(related.jurisdiction)}"
+                ) {
+                    openCaseDetails(related)
+                }, marginParams(0, 0, 0, 6))
+            }
+            linkedAudiences.forEach { audience ->
+                val procedureName = if (audience.isAppeal) {
+                    languageText("Appeal", "استئناف")
+                } else {
+                    languageText("Recours", "طعن")
+                }
+                addView(actionButton(
+                    "$procedureName · ${audience.caseNumber.ifBlank { languageText("Pending schedule", "في انتظار الجدولة") }}"
+                ) {
+                    openRecoursDetails(audience)
+                }, marginParams(0, 0, 0, 6))
+            }
+        }
+    }
+
     private fun closedCaseJudgmentModeLabel(record: CaseRecord): String? =
         deliberationUpdate(record)?.let { update ->
             when {
@@ -5137,12 +5289,12 @@ class MainActivity : Activity() {
                 record.jurisdiction,
                 jurisdictionDays
             )
-            val startDate = if (requiresJudgmentMode(record) && closedCaseIsAbsentJudgment(record)) {
-                record.notificationDate.takeIf { it.isNotBlank() } ?: return null
-            } else {
-                deliberationDate(record)
-            }
-            return deadlineFromNextDay(startDate, days)
+            return AppealDeadlineRules.deadline(
+                deliberationDate(record),
+                record.notificationDate,
+                requiresJudgmentMode(record) && closedCaseIsAbsentJudgment(record),
+                days
+            )
         }
         if (isCriminalAppealCase(record) && closedCaseIsAbsentJudgment(record)) return null
         if (isCivilAppealDeadlineCase(record)) {
@@ -5163,10 +5315,10 @@ class MainActivity : Activity() {
         if (text.contains("معارضة")) return null
         val days = when {
             text.contains("cour") && !text.contains("cour supreme") &&
-                isMisdemeanorOrContraventionType(record.type) -> 8
+                AppealDeadlineRules.isCriminalProcedureType(record.type) -> 8
             text.contains("مجلس") && !text.contains("مجلس الدولة") &&
-                isMisdemeanorOrContraventionType(record.type) -> 8
-            text.contains("tribunal") && isMisdemeanorOrContraventionType(record.type) -> 10
+                AppealDeadlineRules.isCriminalProcedureType(record.type) -> 8
+            text.contains("tribunal") && AppealDeadlineRules.isCriminalProcedureType(record.type) -> 10
             else -> return null
         }
         return deadlineFromNextDay(deliberationDate(record), days)
@@ -5208,6 +5360,7 @@ class MainActivity : Activity() {
         }
         return if (currentLanguage() == LANG_AR) {
             when {
+                requiresOppositionBeforeAppeal(record) -> "معارضة"
                 criminalProcedure == "opposition" -> "معارضة"
                 criminalProcedure == "appeal" -> "استئناف"
                 criminalProcedure == "recours" -> "طعن"
@@ -5218,6 +5371,7 @@ class MainActivity : Activity() {
             }
         } else {
             when {
+                requiresOppositionBeforeAppeal(record) -> "Opposition"
                 criminalProcedure == "opposition" -> "Opposition"
                 criminalProcedure == "appeal" -> "Appel"
                 criminalProcedure == "recours" -> "Recours"
@@ -5240,15 +5394,15 @@ class MainActivity : Activity() {
         val missingDeliberationDate = record.disposed &&
             closedCaseDeadlineProcedure(record) != null &&
             deliberationDate(record) == null && !awaitingNotification
-        val oppositionRequired = isAppeal && requiresOppositionBeforeAppeal(record)
+        val oppositionRequired = requiresOppositionBeforeAppeal(record)
         val deadline = recoursDeadline(record)
         contentDescription = when {
             missingDeliberationDate ->
                 languageText("Record deliberation date", "تسجيل تاريخ المداولة")
-            oppositionRequired ->
-                languageText("Register an opposition hearing", "تسجيل جلسة معارضة")
             awaitingNotification ->
                 languageText("Enregistrer la notification", "تسجيل التبليغ")
+            oppositionRequired ->
+                languageText("Register an opposition hearing", "تسجيل جلسة معارضة")
             deadline?.let { it <= System.currentTimeMillis() } == true ->
                 languageText("Choose appeal or recours", "اختر استئنافا أو طعنا")
             isAppeal ->
@@ -5259,12 +5413,24 @@ class MainActivity : Activity() {
         setOnClickListener {
             if (missingDeliberationDate) {
                 showEditDeliberationDialog(record, deliberationUpdate(record))
+            } else if (awaitingNotification) {
+                showCaseNotificationDatePicker(record)
             } else if (oppositionRequired) {
                 showOppositionDatePicker(record)
             } else if (deadline?.let { it <= System.currentTimeMillis() } == true) {
                 showExpiredDeadlineActions(record)
-            } else if (awaitingNotification) showCaseNotificationDatePicker(record)
-            else showRecoursAudienceDialog(record, isAppeal = isAppeal)
+            } else {
+                showRecoursAudienceDialog(record, isAppeal = isAppeal)
+            }
+        }
+        if (awaitingNotification) {
+            text = languageText(
+                "Default judgment: register notification",
+                "حكم غيابي: سجل التبليغ"
+            )
+            setTextColor(Color.WHITE)
+            background = countdownBackground("countdown_button_reminder", green)
+            return@apply
         }
         if (oppositionRequired) {
             text = languageText(
@@ -5324,41 +5490,117 @@ class MainActivity : Activity() {
             return
         }
         val currentRecord = caseRecords[recordIndex]
-        if (!currentRecord.disposed && hasOppositionUpdate(currentRecord)) {
-            showCaseDetails(currentRecord)
+        linkedOppositionCase(currentRecord)?.let {
+            showCaseDetails(it)
             return
         }
-        val calendar = Calendar.getInstance()
-        showCourtDatePicker(calendar) { year, month, day ->
-            val hearingDate = "%02d/%02d/%04d".format(Locale.US, day, month + 1, year)
-            val updates = caseUpdates.getOrPut(caseKey(currentRecord)) { mutableListOf() }
-            updates.add(
-                CaseUpdate(
-                    hearingDate,
-                    languageText("Maintenue", "مقررة"),
-                    languageText(
-                        "Opposition to the original default judgment",
-                        "معارضة على الحكم الغيابي الأصلي"
+        val number = styleInput(EditText(this).apply {
+            hint = languageText("Numéro du dossier de المعارضة", "رقم ملف المعارضة")
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+        })
+        val year = styleInput(EditText(this).apply {
+            hint = languageText("Année", "السنة")
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(SimpleDateFormat("yyyy", Locale.US).format(Calendar.getInstance().time))
+            gravity = Gravity.CENTER
+        })
+        val hearingDate = label(
+            languageText("Choisir la date de la première audience", "اختر تاريخ أول جلسة"),
+            16,
+            ink,
+            false
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            background = roundedSurface(inputGreen)
+            tag = ""
+            setOnClickListener {
+                showCourtDatePicker(Calendar.getInstance()) { selectedYear, month, day ->
+                    val date = "%02d/%02d/%04d".format(Locale.US, day, month + 1, selectedYear)
+                    tag = date
+                    text = date
+                }
+            }
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(number)
+            addView(year, marginParams(0, 8, 0, 0))
+            addView(hearingDate, marginParams(0, 8, 0, 0))
+        }
+        val dialog = PopupDialogBuilder(this)
+            .setTitle(languageText("Nouvelle opposition", "تسجيل معارضة"))
+            .setView(form)
+            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+            .setPositiveButton(languageText("Enregistrer", "حفظ"), null)
+            .create()
+        dialog.setOnShowListener {
+            styleTheme2Dialog(dialog)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val caseNumber = number.text.toString().trim()
+                val caseYear = year.text.toString().trim()
+                val date = hearingDate.tag as? String ?: ""
+                if (caseNumber.isBlank() || caseYear.isBlank() ||
+                    parseDateSafely(date, "dd/MM/yyyy") == null
+                ) {
+                    toast(languageText(
+                        "Renseignez le numéro, l'année et la date de la première audience",
+                        "أدخل رقم الملف وسنته وتاريخ أول جلسة"
+                    ))
+                    return@setOnClickListener
+                }
+                if (findCaseWithNumber(caseNumber, caseYear) != null) {
+                    toast(languageText("Ce numéro de dossier existe déjà", "رقم الملف موجود مسبقا"))
+                    return@setOnClickListener
+                }
+                val oppositionCase = currentRecord.copy(
+                    number = caseNumber,
+                    year = caseYear,
+                    disposed = false,
+                    hearingDate = date,
+                    indexNumber = "",
+                    indexYear = "",
+                    closedScheduleDate = "",
+                    closedJudgeNames = "",
+                    closedScheduleTime = "",
+                    closedScheduleRoom = "",
+                    originalCaseNumber = currentRecord.number,
+                    originalCaseYear = currentRecord.year,
+                    originalDeliberationReason = deliberationUpdate(currentRecord)?.reason.orEmpty(),
+                    originalDeliberationDate = deliberationDate(currentRecord).orEmpty(),
+                    notificationDate = "",
+                    deadlineArchived = false
+                )
+                caseRecords[recordIndex] = currentRecord.copy(disposed = true, deadlineArchived = true)
+                caseRecords.add(oppositionCase)
+                caseUpdates[caseKey(oppositionCase)] = mutableListOf(
+                    CaseUpdate(
+                        date,
+                        languageText("Maintenue", "مقررة"),
+                        languageText(
+                            "Opposition to the original default judgment",
+                            "معارضة على الحكم الغيابي الأصلي"
+                        )
                     )
                 )
-            )
-            val updatedRecord = currentRecord.copy(
-                disposed = false,
-                deadlineArchived = false,
-                hearingDate = hearingDate,
-                closedScheduleDate = ""
-            )
-            caseRecords[recordIndex] = updatedRecord
-            saveLocalData()
-            refreshCounts()
-            rescheduleNotificationAlarms()
-            showCaseDetails(updatedRecord)
-            showTransientMessage(
-                "Audience d'opposition enregistrée.",
-                "تم تسجيل جلسة المعارضة.",
-                success = true
-            )
+                caseAttachments[caseKey(currentRecord)]?.let {
+                    caseAttachments[caseKey(oppositionCase)] = it.toMutableList()
+                }
+                saveLocalData()
+                refreshCounts()
+                rescheduleNotificationAlarms()
+                dialog.dismiss()
+                showCaseDetails(oppositionCase)
+                showTransientMessage(
+                    "Audience d'opposition enregistrée.",
+                    "تم تسجيل جلسة المعارضة.",
+                    success = true
+                )
+            }
         }
+        dialog.show()
     }
 
     private fun showExpiredDeadlineActions(record: CaseRecord) {
@@ -5673,6 +5915,7 @@ class MainActivity : Activity() {
 
     private fun isEligibleSourceRecoursCase(case: CaseRecord): Boolean {
         if (!case.disposed || isReturnRequiredCase(case) || case.deadlineArchived ||
+            requiresOppositionBeforeAppeal(case) ||
             deliberationDate(case) == null || !isRecoursCase(case)
         ) return false
         val jurisdiction = normalizeJurisdiction(case.jurisdiction)
@@ -5734,18 +5977,20 @@ class MainActivity : Activity() {
         val selectedTypeOption = allTypeOptions.firstOrNull {
             normalizeJurisdiction(displayChoice(it)) == normalizeJurisdiction(displayChoice(record.type)) ||
                 normalizeJurisdiction(it) == normalizeJurisdiction(record.type)
-        } ?: allTypeOptions.first()
-        val typeOptions = if (standaloneProcedure) allTypeOptions else listOf(selectedTypeOption)
-        val algerCapital = algeriaWilayas.firstOrNull {
-            normalizeJurisdiction(displayChoice(it)) == normalizeJurisdiction("الجزائر العاصمة")
-        } ?: algeriaWilayas.first()
+        } ?: record.type.takeIf { it.isNotBlank() } ?: allTypeOptions.first()
+        val typeOptions = if (standaloneProcedure) {
+            allTypeOptions
+        } else {
+            listOf(record.type.ifBlank { selectedTypeOption })
+        }
+        val algerCapital = algeriaWilayas.first { it.startsWith("16 ") }
         val wilayaOptions = when {
             !standaloneProcedure -> listOf(record.wilaya.ifBlank { algerCapital })
             !isAppeal -> listOf(algerCapital)
             else -> algeriaWilayas
         }
         var selectedJurisdiction = jurisdictionOptions.firstOrNull() ?: ""
-        var selectedType = selectedTypeOption
+        var selectedType = typeOptions.first()
         var selectedWilaya = if (!standaloneProcedure) {
             record.wilaya.ifBlank { algerCapital }
         } else {
@@ -12688,6 +12933,14 @@ class MainActivity : Activity() {
                             gravity = Gravity.CENTER
                         }, marginParams(0, 5, 0, 0))
                     }
+                    linkedOppositionCase(record)?.let {
+                        addView(label(
+                            languageText("Opposition registered on this case", "سُجلت معارضة في هذا الملف"),
+                            15,
+                            gold,
+                            true
+                        ).apply { gravity = Gravity.CENTER }, marginParams(0, 5, 0, 0))
+                    }
                 }
                 setOnClickListener { openCaseDetails(record) }
             }
@@ -12851,15 +13104,22 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(8), dp(20), dp(8)) })
             val canAddAppeal = canAddAppealFromCase(record)
             val canAddRecours = canAddRecoursFromCase(record)
-            if (requiresOppositionBeforeAppeal(record)) {
+            if (requiresOppositionBeforeAppeal(record) && linkedOppositionCase(record) == null) {
                 root.addView(Button(this).apply {
-                    text = languageText("+ Ajouter une opposition", "+ إضافة معارضة")
+                    text = if (record.notificationDate.isBlank()) {
+                        languageText("Enregistrer la notification", "تسجيل التبليغ")
+                    } else {
+                        languageText("+ Ajouter une opposition", "+ إضافة معارضة")
+                    }
                     textSize = 16f
                     isAllCaps = false
                     setTextColor(ink)
                     background = roundedSurface(bottomGreen)
                     elevation = dp(2).toFloat()
-                    setOnClickListener { showOppositionDatePicker(record) }
+                    setOnClickListener {
+                        if (record.notificationDate.isBlank()) showCaseNotificationDatePicker(record)
+                        else showOppositionDatePicker(record)
+                    }
                 }, LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
             }
             if ((canAddAppeal || canAddRecours) && deliberationDate(record) != null) {
@@ -13453,7 +13713,7 @@ class MainActivity : Activity() {
                     record.originalDeliberationDate
                 ), marginParams(0, 0, 0, 12))
             }
-            if (isLinkedAppealCase(record)) {
+            if (record.originalCaseNumber.isNotBlank()) {
                 caseRecords.firstOrNull {
                     caseKey(it) == "${record.originalCaseNumber}-${record.originalCaseYear}"
                 }?.let { original ->
@@ -13470,6 +13730,9 @@ class MainActivity : Activity() {
                         ).filter(String::isNotBlank).joinToString("\n")
                     ), marginParams(0, 0, 0, 12))
                 }
+            }
+            linkedProcedureFolderView(record)?.let {
+                addView(it, marginParams(0, 8, 0, 16))
             }
             if (record.clientPosition.isNotBlank()) {
                 addView(centeredInfo(
@@ -14458,6 +14721,9 @@ class MainActivity : Activity() {
                     } else if (line.first == "Statut") statusInput(line.second, line.third) { selected -> updateAdverseStatus(record, selected) }
                     else centeredInfo(line.first, line.second, line.third)
                     content.addView(valueView, marginParams(0, 0, 0, 18))
+                }
+                linkedProcedureFolderView(record)?.let {
+                    content.addView(it, marginParams(0, 0, 0, 18))
                 }
                 caseClients(record).forEach { client ->
                     content.addView(bilingualLabel("Note de ${displayClientName(client)}", "ملاحظة ${displayClientName(client)}", 15, ink, true), marginParams(0, 0, 0, 6))
@@ -16092,7 +16358,24 @@ class MainActivity : Activity() {
             addView(label("Maktabi", 30, Color.WHITE, true).apply { gravity = Gravity.CENTER; translationY = dp(-10).toFloat()  }, marginParams(0, 0, 0, 16))
             addView(label(languageText("Une application professionnelle et élégante, pensée pour garder votre cabinet dans votre poche, où que vous soyez. Gérez vos clients, dossiers, audiences, tâches et échéances depuis une seule plateforme, simplement et efficacement. Gagnez du temps, restez organisé et ne manquez plus aucune échéance importante.", "تطبيق احترافي وأنيق يضع مكتبك في جيبك، لتبقى على اطلاع دائم بملفاتك أينما كنت. تطبيق لإدارة القضايا، الدعاوى، الجلسات، المهام والمواعيد القانونية من منصة واحدة بكل سهولة وفعالية. وفّر وقتك، نظّم ملفاتك، ولا تفوّت أي أجل قانوني مهم."), 22, Color.WHITE, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 20))
             addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { setMargins(0, 0, 0, dp(16)) }; setBackgroundColor(muted) })
-            addView(label(languageText("Développeur : Mekki Mohamed", "المطور : مكي محمد"), 16, Color.WHITE, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 6))
+            val ownerNotice = languageText("© Mekki Mohamed — Tous droits réservés", "© Mekki Mohamed — جميع الحقوق محفوظة")
+            val ownerNameStart = ownerNotice.indexOf("Mekki Mohamed")
+            val ownerNoticeText = SpannableStringBuilder(ownerNotice).apply {
+                setSpan(
+                    URLSpan("https://www.facebook.com/salkom.finelli"),
+                    ownerNameStart,
+                    ownerNameStart + "Mekki Mohamed".length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            addView(label(ownerNotice, 16, Color.WHITE, true).apply {
+                text = ownerNoticeText
+                movementMethod = LinkMovementMethod.getInstance()
+                linksClickable = true
+                highlightColor = Color.TRANSPARENT
+                setLinkTextColor(gold)
+                gravity = Gravity.CENTER
+            }, marginParams(0, 0, 0, 6))
             addView(label(languageText("Avocat agréé par le barreau de Tiaret", "محام معتمد لدى منظمة المحامين ناحية تيارت"), 14, Color.WHITE, false).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 20))
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL

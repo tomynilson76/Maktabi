@@ -7,24 +7,27 @@ import java.util.Date
 import java.util.Locale
 
 internal object AppealDeadlineRules {
-    private val civilCaseTypes = listOf(
-        "اداري", "عقاري", "مدني", "شؤون الاسرة", "احوال شخصية", "تجاري", "اجتماعي",
-        "administratif", "foncier", "civil", "affaires familiales", "commercial", "social"
+    private val criminalCaseTypes = listOf(
+        "جنح", "مخالفات", "احداث", "جنايات",
+        "delit", "contravention", "mineur", "criminel"
     ).map(::normalize)
 
     fun isCivilAppealCase(type: String, jurisdiction: String): Boolean {
-        val normalizedType = normalize(type)
         val normalizedJurisdiction = normalize(jurisdiction)
-        val isCivilType = civilCaseTypes.any(normalizedType::contains)
         val isCourt = listOf("محكمة", "مجلس", "tribunal", "cour")
             .any(normalizedJurisdiction::contains)
         val isHighestCourt = listOf("محكمة عليا", "مجلس الدولة", "cour supreme", "conseil d")
             .any(normalizedJurisdiction::contains)
-        return isCivilType && isCourt && !isHighestCourt
+        return !isCriminalProcedureType(type) && isCourt && !isHighestCourt
     }
 
     fun deadlineDays(type: String, jurisdiction: String, jurisdictionDays: Int): Int =
-        if (isCivilAppealCase(type, jurisdiction)) 30 else jurisdictionDays
+        if (isCriminalProcedureType(type)) jurisdictionDays else 30
+
+    fun isCriminalProcedureType(type: String): Boolean {
+        val normalizedType = normalize(type)
+        return criminalCaseTypes.any(normalizedType::contains)
+    }
 
     fun countdownStartDate(
         closureDate: String?,

@@ -1,5 +1,7 @@
 ## App assets
 
+The original Maktabi theme artwork and bundled language fonts were created by Mekki Mohamed. They are reserved under the terms in the repository's [copyright and license notice](../../../../LICENSE.md). Third-party materials, including legal texts, are excluded and retain their applicable terms.
+
 The app uses the Premium theme assets in `theme3` and the fixed language fonts `fonts/arabic_1.ttf` and `fonts/french_1.ttf`. Keep those files in place when updating the app's assets.
 
 Theme3 images use shared names for page backgrounds, buttons, inputs, popups, and cards. Page-specific controls can use a page suffix, such as `button_dashboard.png` or `popup_profile.png`; the app checks the page-specific image before the generic image.

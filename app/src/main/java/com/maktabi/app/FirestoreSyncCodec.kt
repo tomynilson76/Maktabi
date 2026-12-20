@@ -12,9 +12,10 @@ internal object FirestoreSyncCodec {
         "scheduledNotificationAlarmIds",
         "syncFileMap"
     )
+    val sensitiveLocalKeys = setOf("digitalPlatformPassword")
     private val fileBackedKeys = setOf("caseAttachments", "lawDocuments", "sharedPosts", "customTopBackground")
     val pausedFileKeys = if (FILE_SYNC_ENABLED) emptySet() else fileBackedKeys
-    val excludedPreferenceKeys = localOnlyKeys + pausedFileKeys
+    val excludedPreferenceKeys = localOnlyKeys + sensitiveLocalKeys + pausedFileKeys
     private val localFileReference = Regex("""(?:content|internal|file)://""")
 
     private const val MAX_DOCUMENT_BYTES = 800_000
@@ -44,6 +45,7 @@ internal object FirestoreSyncCodec {
         encoded.toSortedMap(compareBy { it.toString() }).forEach { (keyValue, itemValue) ->
             val key = keyValue as? String
                 ?: throw IllegalArgumentException("The cloud account contains an invalid key.")
+            if (key in sensitiveLocalKeys) return@forEach
             if (key in pausedFileKeys) return@forEach
             if (key in localOnlyKeys) {
                 throw IllegalArgumentException("The cloud account contains a device-only key.")

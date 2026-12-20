@@ -45,29 +45,34 @@ class RecoursJurisdictionRulesTest {
     @Test
     fun recognizesCouncilMisdemeanorForEightDayDeadline() {
         assertTrue(
-            RecoursJurisdictionRules.isCourtMisdemeanorAppealCase(
+            RecoursJurisdictionRules.isCourtCriminalAppealCase(
                 "Cour    مجلس",
                 "Délits    جنح"
             )
         )
         assertTrue(
-            RecoursJurisdictionRules.isCourtMisdemeanorAppealCase(
+            RecoursJurisdictionRules.isCourtCriminalAppealCase(
                 "Cour    مجلس",
                 "مخالفات"
             )
         )
         assertFalse(
-            RecoursJurisdictionRules.isCourtMisdemeanorAppealCase(
+            RecoursJurisdictionRules.isCourtCriminalAppealCase(
                 "مجلس الدولة",
                 "جنح"
             )
         )
         assertFalse(
-            RecoursJurisdictionRules.isCourtMisdemeanorAppealCase(
+            RecoursJurisdictionRules.isCourtCriminalAppealCase(
                 "محكمة    Tribunal",
                 "جنح"
             )
         )
+        listOf("أحداث", "جنايات").forEach { type ->
+            assertTrue(
+                RecoursJurisdictionRules.isCourtCriminalAppealCase("Cour    مجلس", type)
+            )
+        }
     }
 
     @Test

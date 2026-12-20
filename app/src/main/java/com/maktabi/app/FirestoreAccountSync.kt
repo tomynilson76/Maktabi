@@ -56,6 +56,7 @@ internal class FirestoreAccountSync(
     private var lastErrorText = ""
     private var lastErrorAt = 0L
     private var manualSyncInProgress = false
+    private var legacySecretRemovalInProgress = false
 
     private val uploadRunnable = Runnable { uploadLatest() }
     private val bootstrapRetryRunnable = Runnable { bootstrapIfNeeded() }
@@ -207,6 +208,7 @@ internal class FirestoreAccountSync(
 
     private fun handleServerSnapshot(snapshot: DocumentSnapshot) {
         try {
+            if (removeLegacyCloudSecret(snapshot)) return
             if (!snapshot.exists()) {
                 serverConfirmedMissing = true
                 if (initialized) {
@@ -247,6 +249,54 @@ internal class FirestoreAccountSync(
             conflictPaused = true
             reportError(error)
         }
+    }
+
+    private fun removeLegacyCloudSecret(snapshot: DocumentSnapshot): Boolean {
+        val encodedData = snapshot.get("data") as? Map<*, *>
+        if (!snapshot.exists() ||
+            FirestoreSyncCodec.sensitiveLocalKeys.none { it in encodedData.orEmpty().keys }
+        ) return false
+        if (legacySecretRemovalInProgress) return true
+
+        legacySecretRemovalInProgress = true
+        firestore.runTransaction { transaction: Transaction ->
+            val latest = transaction.get(document)
+            val latestData = latest.get("data") as? Map<*, *>
+            val secretKeys = FirestoreSyncCodec.sensitiveLocalKeys.filter { it in latestData.orEmpty().keys }
+            if (!latest.exists() || secretKeys.isEmpty()) {
+                false
+            } else {
+                val sanitizedData = latestData.orEmpty().entries
+                    .mapNotNull { (key, value) ->
+                        (key as? String)?.takeIf { it !in secretKeys }?.let { it to value }
+                    }
+                    .toMap()
+                transaction.update(
+                    document,
+                    mapOf(
+                        "data" to sanitizedData,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "updatedBy" to deviceId
+                    )
+                )
+                true
+            }
+        }
+            .addOnSuccessListener {
+                legacySecretRemovalInProgress = false
+                if (!closed) {
+                    document.get(Source.SERVER)
+                        .addOnSuccessListener { latest ->
+                            if (!closed && !latest.metadata.isFromCache) handleServerSnapshot(latest)
+                        }
+                        .addOnFailureListener(::reportError)
+                }
+            }
+            .addOnFailureListener { error ->
+                legacySecretRemovalInProgress = false
+                reportError(error)
+            }
+        return true
     }
 
     private fun reconcileInitialData(cloudData: Map<String, Any>) {
@@ -393,7 +443,11 @@ internal class FirestoreAccountSync(
                 try {
                     val editor = account.edit()
                     account.all.keys
-                        .filter { it !in FirestoreSyncCodec.excludedPreferenceKeys && it !in decoded }
+                        .filter {
+                            it !in decoded &&
+                                (it !in FirestoreSyncCodec.excludedPreferenceKeys ||
+                                    it in FirestoreSyncCodec.sensitiveLocalKeys)
+                        }
                         .forEach(editor::remove)
                     decoded.forEach { (key, value) ->
                         when (value) {

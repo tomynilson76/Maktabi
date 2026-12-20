@@ -88,20 +88,14 @@ internal object RecoursJurisdictionRules {
             normalized.contains("court") && normalized.contains("appeal")
     }
 
-    fun isCourtMisdemeanorAppealCase(jurisdiction: String, type: String): Boolean {
+    fun isCourtCriminalAppealCase(jurisdiction: String, type: String): Boolean {
         val normalizedJurisdiction = normalize(jurisdiction)
-        val normalizedType = normalize(type)
         val isCourt = normalizedJurisdiction.contains("cour") ||
             normalizedJurisdiction.contains("مجلس")
         val isExcludedCourt = normalizedJurisdiction.contains("administratif") ||
             normalizedJurisdiction.contains("اداري") ||
             isUpperRecoursJurisdiction(jurisdiction)
-        val isMisdemeanorOrContravention =
-            normalizedType.contains("جنح") ||
-                normalizedType.contains("مخالفات") ||
-                normalizedType.contains("delit") ||
-                normalizedType.contains("contravention")
-        return isCourt && !isExcludedCourt && isMisdemeanorOrContravention
+        return isCourt && !isExcludedCourt && AppealDeadlineRules.isCriminalProcedureType(type)
     }
 
     private fun normalize(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFD)
