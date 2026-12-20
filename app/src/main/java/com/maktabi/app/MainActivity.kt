@@ -8377,8 +8377,13 @@ class MainActivity : Activity() {
         }
 
         val title = labeledInput("Titre", "عنوان القضية")
+        val oppositionProcedure = CheckBox(this).apply {
+            text = languageText("Dossier d'opposition", "معارضة")
+            setTextColor(ink)
+            typeface = fontTypefaceForLanguage(false, currentLanguage())
+        }
         val articleInput = AutoCompleteTextView(this).apply { hint = languageText("N° ou texte de l'article", "رقم أو نص المادة"); textSize = 15f; setSingleLine(false); background = roundedSurface(inputGreen); setPadding(dp(12), dp(4), dp(12), dp(4)); addTextChangedListener(simpleTextWatcher { val suggestions = previousArticleSuggestions(text.toString()); setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, suggestions)); if (suggestions.isNotEmpty()) showDropDown() }) }
-        val finalForm = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(title.first); addView(labeledInput("Article de loi", "نص المادة", articleInput), marginParams(0, 8, 0, 0)); addView(statusInput(languageText("Statut de l'accusé", "حالة المتهم"), selectedAdverseStatus) { selectedAdverseStatus = it; adverseStatusEdited = true }, marginParams(0, 8, 0, 0)) }
+        val finalForm = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(oppositionProcedure, marginParams(0, 0, 0, 8)); addView(title.first); addView(labeledInput("Article de loi", "نص المادة", articleInput), marginParams(0, 8, 0, 0)); addView(statusInput(languageText("Statut de l'accusé", "حالة المتهم"), selectedAdverseStatus) { selectedAdverseStatus = it; adverseStatusEdited = true }, marginParams(0, 8, 0, 0)) }
         fun createStep(titleText: String, view: View, back: (() -> Unit)?, next: String, action: () -> Unit, cancel: Boolean = true) {
             val cancelButton = if (cancel) wizardActionButton(languageText("Annuler", "إلغاء")) else null
             val previousButton = if (back != null) wizardActionButton(languageText("Retour", "رجوع")) else null
@@ -8449,7 +8454,17 @@ class MainActivity : Activity() {
                     } else selectedAdverseStatus
                     val adverseName = adverseNames.map { "${it.first.text} ${it.second.text}".trim() }.filter { it.isNotBlank() }.joinToString(" || ")
                     val finalType = if (selectedType.startsWith("Autres")) other.second.text.toString().trim() else selectedType
-                    caseRecords.add(CaseRecord(enteredNumber, enteredYear, title.second.text.toString().trim(), clients.joinToString(" || "), phones, adverseName, "", selectedJurisdiction, finalType, birthday = clientDetails[0], father = clientDetails[1], mother = clientDetails[2], adverseFirst = adverseFirst.second.text.toString().trim(), adverseLast = adverseLast.second.text.toString().trim(), adverseStatus = clientStatus, wilaya = selectedWilaya, daira = daira.second.text.toString().trim(), commune = commune.second.text.toString().trim(), articleText = articleInput.text.toString().trim(), clientPosition = clientPositions, adversePosition = adversePosition.second.text.toString().trim(), clientEmail = clientEmails, manualJudgeNames = manualJudgeNames.text.toString().trim()))
+                    val createdCase = CaseRecord(enteredNumber, enteredYear, title.second.text.toString().trim(), clients.joinToString(" || "), phones, adverseName, "", selectedJurisdiction, finalType, birthday = clientDetails[0], father = clientDetails[1], mother = clientDetails[2], adverseFirst = adverseFirst.second.text.toString().trim(), adverseLast = adverseLast.second.text.toString().trim(), adverseStatus = clientStatus, wilaya = selectedWilaya, daira = daira.second.text.toString().trim(), commune = commune.second.text.toString().trim(), articleText = articleInput.text.toString().trim(), clientPosition = clientPositions, adversePosition = adversePosition.second.text.toString().trim(), clientEmail = clientEmails, manualJudgeNames = manualJudgeNames.text.toString().trim())
+                    caseRecords.add(createdCase)
+                    if (oppositionProcedure.isChecked) {
+                        caseUpdates.getOrPut(caseKey(createdCase)) { mutableListOf() }.add(
+                            CaseUpdate(
+                                SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Calendar.getInstance().time),
+                                languageText("Opposition enregistrée", "تم تسجيل معارضة"),
+                                languageText("Nouveau dossier d'opposition", "ملف معارضة جديد")
+                            )
+                        )
+                    }
                     val createdCaseIndex = caseRecords.lastIndex
                     activeClientIndexes.forEachIndexed { clientIndex, formIndex ->
                         val form = clientForms[formIndex]
