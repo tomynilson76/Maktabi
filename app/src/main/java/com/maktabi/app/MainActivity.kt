@@ -6219,19 +6219,22 @@ class MainActivity : Activity() {
                 languageText("Juridiction", "الجهة"),
                 languageText("Juridiction", "الجهة"),
                 jurisdictionOptions,
-                selectedJurisdiction
+                selectedJurisdiction,
+                useDialogSelection = true
             ) { selectedJurisdiction = jurisdictionOptions[it] }, marginParams(0, 0, 0, 8))
             addView(dropdownField(
                 languageText("Type", "النوع"),
                 languageText("Type", "النوع"),
                 typeOptions,
-                selectedType
+                selectedType,
+                useDialogSelection = true
             ) { selectedType = typeOptions[it] }, marginParams(0, 0, 0, 8))
             addView(dropdownField(
                 languageText("Wilaya", "ولاية"),
                 languageText("Wilaya", "ولاية"),
                 wilayaOptions,
-                selectedWilaya
+                selectedWilaya,
+                useDialogSelection = true
             ) { selectedWilaya = wilayaOptions[it] }, marginParams(0, 0, 0, 8))
             addView(label(
                 if (isAppeal) languageText("Date d'appel", "تاريخ الاستئناف")
@@ -9024,6 +9027,7 @@ class MainActivity : Activity() {
         arabic: String,
         options: List<String>,
         selectedOption: String? = null,
+        useDialogSelection: Boolean = false,
         onSelected: (Int) -> Unit
     ): View {
         val field = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -9039,55 +9043,74 @@ class MainActivity : Activity() {
             setHintTextColor(muted)
             background = roundedSurface(inputGreen)
             setDropDownBackgroundDrawable(roundedSurface(Color.WHITE))
-            setAdapter(object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_dropdown_item_1line, displayOptions) {
-                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = TextView(this@MainActivity).apply {
-                    text = getItem(position)
-                    gravity = Gravity.CENTER
-                    setPadding(dp(12), dp(12), dp(12), dp(12))
-                    setTextColor(ink)
-                    setBackgroundColor(Color.WHITE)
-                }
-            })
+            if (!useDialogSelection) {
+                setAdapter(object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_dropdown_item_1line, displayOptions) {
+                    override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = TextView(this@MainActivity).apply {
+                        text = getItem(position)
+                        gravity = Gravity.CENTER
+                        setPadding(dp(12), dp(12), dp(12), dp(12))
+                        setTextColor(ink)
+                        setBackgroundColor(Color.WHITE)
+                    }
+                })
+            }
             selectedOption?.let { option ->
                 val selectedIndex = options.indexOf(option)
                 if (selectedIndex >= 0) setText(displayOptions[selectedIndex], false)
             }
-            threshold = 0
             inputType = InputType.TYPE_NULL
-            isFocusable = true
-            isFocusableInTouchMode = true
-            setOnDismissListener {
-                if (text.isNullOrBlank() && committedIndex in displayOptions.indices) {
-                    setText(displayOptions[committedIndex], false)
+            if (useDialogSelection) {
+                isFocusable = false
+                isFocusableInTouchMode = false
+                setOnClickListener {
+                    val choicesDialog = PopupDialogBuilder(this@MainActivity)
+                        .setTitle(languageText(french, arabic))
+                        .setItems(displayOptions.toTypedArray()) { _, position ->
+                            committedIndex = position
+                            setText(displayOptions[position], false)
+                            onSelected(position)
+                        }
+                        .create()
+                    choicesDialog.setOnShowListener { styleTheme2Dialog(choicesDialog) }
+                    choicesDialog.show()
+                }
+            } else {
+                threshold = 0
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setOnDismissListener {
+                    if (text.isNullOrBlank() && committedIndex in displayOptions.indices) {
+                        setText(displayOptions[committedIndex], false)
+                    }
+                }
+                setOnClickListener {
+                    setText("", false)
+                    requestFocus()
+                    post { showDropDown() }
+                }
+                setOnItemClickListener { _, _, position, _ ->
+                    val selected = options[position]
+                    committedIndex = position
+                    setText(displayOptions[position], false)
+                    if (selected.contains("Autre", true) || selected.contains("غير ذلك")) {
+                        val custom = EditText(this@MainActivity).apply { hint = languageText("Valeur personnalisée", "قيمة مخصصة") }
+                        showTheme2Dialog(PopupDialogBuilder(this@MainActivity)
+                            .setTitle(languageText("Autre", "غير ذلك"))
+                            .setView(custom)
+                            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+                            .setPositiveButton(languageText("Valider", "تأكيد")) { _, _ ->
+                                if (custom.text.isNotBlank()) {
+                                    setText(custom.text.toString().trim(), false)
+                                    onSelected(position)
+                                }
+                            }.create())
+                    } else {
+                        onSelected(position)
+                    }
                 }
             }
             iconAsset("arrow_down", currentPage)?.let { setCompoundDrawablesWithIntrinsicBounds(null, null, it, null) }
                 ?: setCompoundDrawablesWithIntrinsicBounds(0, 0, android.R.drawable.arrow_down_float, 0)
-            setOnClickListener {
-                setText("", false)
-                requestFocus()
-                post { showDropDown() }
-            }
-            setOnItemClickListener { _, _, position, _ ->
-                val selected = options[position]
-                committedIndex = position
-                setText(displayOptions[position], false)
-                if (selected.contains("Autre", true) || selected.contains("غير ذلك")) {
-                    val custom = EditText(this@MainActivity).apply { hint = languageText("Valeur personnalisée", "قيمة مخصصة") }
-                    showTheme2Dialog(PopupDialogBuilder(this@MainActivity)
-                        .setTitle(languageText("Autre", "غير ذلك"))
-                        .setView(custom)
-                        .setNegativeButton(languageText("Annuler", "إلغاء"), null)
-                        .setPositiveButton(languageText("Valider", "تأكيد")) { _, _ ->
-                            if (custom.text.isNotBlank()) {
-                                setText(custom.text.toString().trim(), false)
-                                onSelected(position)
-                            }
-                        }.create())
-                } else {
-                    onSelected(position)
-                }
-            }
         }
         field.addView(dropdown, marginParams(0, 5, 0, 0))
         return field
