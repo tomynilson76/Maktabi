@@ -93,6 +93,7 @@ import java.text.Normalizer
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipInputStream
 import kotlin.math.roundToInt
@@ -160,6 +161,11 @@ class MainActivity : Activity() {
         val deferredCharge: String,
         val deferredCases: List<DeferredCriminalCase>
     )
+    private enum class ScheduleTransferKind(val fileName: String) {
+        COURT("maktabi-emploi-cour.json"),
+        TRIBUNAL("maktabi-emploi-tribunal.json"),
+        CRIMINAL("maktabi-emploi-criminel.json")
+    }
     private data class Demande(val text: String, val date: String = "", val reminderId: String = "")
     private data class LawDocument(val title: String, val uri: String)
     private data class CaseAttachment(val name: String, val uri: String, val type: String, val title: String = name)
@@ -175,7 +181,8 @@ class MainActivity : Activity() {
         val date: String = "",
         val dateForAmount: Boolean = false,
         val dateForPaid: Boolean = false,
-        val isComplaint: Boolean = false
+        val isComplaint: Boolean = false,
+        val paidDates: List<String> = emptyList()
     )
     private data class PaymentTarget(
         val number: String,
@@ -303,19 +310,19 @@ class MainActivity : Activity() {
             centerDialogTitle(dialog)
             okButton.background = exactThemeAsset("button_popup_info_ok")
                 ?: actionButtonBackground(actionButtonRole(okButton.text.toString()), currentPage)
-                ?: roundedSurface(bottomGreen)
+                ?: roundedSurface(if (maktabiDarkMode) darkModeButtonGreen else bottomGreen)
         }
         okButton.setOnClickListener { dialog.dismiss() }
         dialog.show()
     }
-        private val muted = Color.rgb(102, 114, 125)
-        private val paper = Color.rgb(174, 195, 176)
-        private val gold = Color.rgb(197, 139, 42)
-        private val green = Color.rgb(107, 143, 113)
-        private val pageGreen = Color.rgb(107, 143, 113)
-        private val popupGreen = Color.rgb(174, 195, 176)
-        private val bottomGreen = Color.rgb(52, 86, 53)
-        private val inputGreen = Color.rgb(227, 239, 211)
+    private val muted: Int get() = if (maktabiDarkMode) com.maktabi.app.muted else Color.rgb(102, 114, 125)
+    private val paper: Int get() = if (maktabiDarkMode) com.maktabi.app.paper else Color.rgb(174, 195, 176)
+    private val gold: Int get() = if (maktabiDarkMode) com.maktabi.app.gold else Color.rgb(197, 139, 42)
+    private val green: Int get() = if (maktabiDarkMode) com.maktabi.app.green else Color.rgb(107, 143, 113)
+    private val pageGreen: Int get() = if (maktabiDarkMode) com.maktabi.app.pageGreen else Color.rgb(107, 143, 113)
+    private val popupGreen: Int get() = if (maktabiDarkMode) com.maktabi.app.popupGreen else Color.rgb(174, 195, 176)
+    private val bottomGreen: Int get() = if (maktabiDarkMode) com.maktabi.app.bottomGreen else Color.rgb(52, 86, 53)
+    private val inputGreen: Int get() = if (maktabiDarkMode) com.maktabi.app.inputGreen else Color.rgb(227, 239, 211)
     private fun profileLogoResource(gender: String): Int {
         val isFemale = gender.lowercase() in listOf("femme", "female", "أنثى")
         return if (isFemale) R.drawable.darkfemalelogo else R.drawable.darkmanlogo
@@ -595,13 +602,16 @@ class MainActivity : Activity() {
         return candidates.toList()
     }
 
+    private fun themeAssetFolder(): String =
+        if (maktabiDarkMode) "Dark Mode/theme3" else "theme3"
+
     private fun themeAsset(name: String, locationHint: String? = null): Drawable? {
-        val folder = "theme3"
+        val folder = themeAssetFolder()
         val extension = if (name == "preview") "jpg" else "png"
         for (candidate in assetCandidates(name, locationHint)) {
             val assetPath = "$folder/$candidate.$extension"
             val drawable = runCatching { assets.open(assetPath).use { Drawable.createFromStream(it, assetPath) } }.getOrNull()
-            if (drawable != null) return applyThemeAssetAppearance(drawable, candidate)
+            if (drawable != null) return drawable
         }
         if (name == "preview") {
             val fallbackPath = "$folder/preview.png"
@@ -612,19 +622,23 @@ class MainActivity : Activity() {
     }
 
     private fun exactThemeAsset(name: String): Drawable? {
-        val folder = "theme3"
+        val folder = themeAssetFolder()
         val assetPath = "$folder/$name.png"
         val drawable = runCatching { assets.open(assetPath).use { Drawable.createFromStream(it, assetPath) } }.getOrNull()
-        return drawable?.let { applyThemeAssetAppearance(it, name) }
+        return drawable
     }
 
-    private fun applyThemeAssetAppearance(drawable: Drawable, name: String): Drawable {
-        if (maktabiDarkMode && !name.contains("icon", ignoreCase = true) && !name.contains("logo", ignoreCase = true)) {
-            drawable.mutate().setColorFilter(
-                PorterDuffColorFilter(Color.argb(155, 0, 0, 0), PorterDuff.Mode.SRC_ATOP)
-            )
-        }
-        return drawable
+    private fun dashboardBaseAssetPath(): String =
+        "${themeAssetFolder()}/background.png"
+
+    private fun dashboardTopAssetPath(): String =
+        "${themeAssetFolder()}/Under-Background.png"
+
+    private fun loadDashboardBaseDrawable(): Drawable? {
+        val assetPath = dashboardBaseAssetPath()
+        return runCatching {
+            assets.open(assetPath).use { Drawable.createFromStream(it, assetPath) }
+        }.getOrNull()
     }
 
     private fun iconAsset(name: String, locationHint: String? = null): Drawable? =
@@ -638,9 +652,17 @@ class MainActivity : Activity() {
             "notifications" to "notifications", "plaintes" to "plaintes", "profile" to "profile", "recours" to "case_page", "register" to "register", "reminders" to "reminders",
             "takdimati" to "takdimati", "updates" to "updates", "welcome" to "welcome"
         )
+        if (maktabiDarkMode) {
+            val backgroundName = if (currentPage in setOf("dashboard", "welcome", "about")) {
+                "palace-background"
+            } else {
+                "normal-background"
+            }
+            return themeAsset(backgroundName)
+        }
         val pageBackground = pageBackgroundMap[currentPage] ?: "welcome"
         if (currentPage in setOf("dashboard", "welcome", "about")) {
-            val base = themeAsset("background")
+            val base = loadDashboardBaseDrawable()
             val overlay = loadTopBackgroundOverlay()
             if (base != null && overlay != null) return TopOverlayBackgroundDrawable(base, overlay)
         }
@@ -660,7 +682,7 @@ class MainActivity : Activity() {
             BitmapFactory.decodeFile(customFile.absolutePath)
                 ?: throw java.io.IOException("Saved top background image could not be decoded")
         } else {
-            assets.open("theme3/Under-Background.png").use { BitmapFactory.decodeStream(it) }
+            assets.open(dashboardTopAssetPath()).use { BitmapFactory.decodeStream(it) }
                 ?: return null
         }
         val overlay = normalizeTopBackgroundBitmap(source)
@@ -816,10 +838,11 @@ class MainActivity : Activity() {
                         val customAsset = (view.tag as? String)
                             ?.takeIf { it.startsWith("theme_asset:") }
                             ?.removePrefix("theme_asset:")
+                        val role = actionButtonRole(view.text?.toString().orEmpty())
                         view.background = customAsset?.let { themeAsset(it, pageHint) }
-                            ?: actionButtonBackground(actionButtonRole(view.text?.toString().orEmpty()), pageHint)
+                            ?: actionButtonBackground(role, pageHint)
                             ?: themeAsset("button", pageHint)
-                            ?: roundedSurface(bottomGreen)
+                            ?: roundedSurface(if (maktabiDarkMode) darkModeButtonGreen else bottomGreen)
                     }
                 }
             }
@@ -1527,6 +1550,14 @@ class MainActivity : Activity() {
                     val amounts = item.getJSONArray("paidAmounts")
                     List(amounts.length()) { amounts.optLong(it) }
                 } else listOf(item.optLong("paid"))
+                val paidDates = if (item.has("paidDates")) {
+                    val dates = item.getJSONArray("paidDates")
+                    List(paidAmounts.size) { dates.optString(it) }
+                } else {
+                    List(paidAmounts.size) {
+                        if (item.optBoolean("dateForPaid")) item.optString("date") else ""
+                    }
+                }
                 payments.add(Payment(
                     item.optString("client"),
                     item.optString("caseNumber"),
@@ -1538,7 +1569,8 @@ class MainActivity : Activity() {
                     item.optString("date"),
                     item.optBoolean("dateForAmount"),
                     item.optBoolean("dateForPaid"),
-                    item.optBoolean("isComplaint")
+                    item.optBoolean("isComplaint"),
+                    paidDates
                 ))
             }
         }
@@ -1864,7 +1896,7 @@ class MainActivity : Activity() {
         sharedPosts.takeLast(20).forEach { post -> posts.put(JSONObject().apply { put("text", post.text); put("uri", post.uri); put("type", post.type) }) }
         account.edit().putString("lawDocuments", laws.toString()).putString("sharedPosts", posts.toString()).apply()
         val savedPayments = JSONArray()
-        payments.forEach { payment -> savedPayments.put(JSONObject().apply { put("client", payment.client); put("caseNumber", payment.caseNumber); put("caseYear", payment.caseYear); put("indexNumber", payment.indexNumber); put("indexYear", payment.indexYear); put("amount", payment.amount); put("paidAmounts", JSONArray(payment.paidAmounts)); put("date", payment.date); put("dateForAmount", payment.dateForAmount); put("dateForPaid", payment.dateForPaid); put("isComplaint", payment.isComplaint) }) }
+        payments.forEach { payment -> savedPayments.put(JSONObject().apply { put("client", payment.client); put("caseNumber", payment.caseNumber); put("caseYear", payment.caseYear); put("indexNumber", payment.indexNumber); put("indexYear", payment.indexYear); put("amount", payment.amount); put("paidAmounts", JSONArray(payment.paidAmounts)); put("paidDates", JSONArray(payment.paidDates)); put("date", payment.date); put("dateForAmount", payment.dateForAmount); put("dateForPaid", payment.dateForPaid); put("isComplaint", payment.isComplaint) }) }
         account.edit().putString("payments", savedPayments.toString()).apply()
         val savedExpenses = JSONArray()
         expenses.forEach { expense -> savedExpenses.put(JSONObject().apply { put("purpose", expense.purpose); put("amount", expense.amount) }) }
@@ -2114,7 +2146,10 @@ class MainActivity : Activity() {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(label("Maktabi", 40,  Color.WHITE, true).apply { gravity = Gravity.CENTER })
+            addView(label("Maktabi", 40, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                tag = "theme3_text_white"
+            })
             val email = EditText(this@MainActivity).apply {
                 gravity = Gravity.CENTER
                 hint = languageText("Email", "بريد إلكتروني")
@@ -2409,13 +2444,19 @@ class MainActivity : Activity() {
     private fun profileTrendSection(): View {
         val selectedDate = Calendar.getInstance()
         var yearly = false
-        val entries = payments.map { ProfileTrendEntry(it.date, it.paidAmounts) }
+        var daily = false
+        val entries = payments.flatMap { payment ->
+            payment.paidAmounts.mapIndexed { index, amount ->
+                ProfileTrendEntry(payment.paidDates.getOrNull(index).orEmpty(), listOf(amount))
+            }
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = roundedSurface(popupGreen)
         }
         container.addView(bilingualLabel("Graphique des honoraires", "المخطط البياني للأتعاب", 18, ink, true))
+        val dayButton = actionButton(languageText("Daily", "يومي")) {}
         val monthButton = actionButton(languageText("Monthly", "شهري")) {}
         val yearButton = actionButton(languageText("Yearly", "سنوي")) {}
         val dateButton = actionButton("") {}
@@ -2431,7 +2472,7 @@ class MainActivity : Activity() {
             gridColor = inputGreen
         }
         fun updateChart() {
-            val comparison = ProfileFinance.comparison(entries, yearly, selectedDate.time, profileLocale())
+            val comparison = ProfileFinance.comparison(entries, yearly, selectedDate.time, profileLocale(), daily)
             val numberFormat = NumberFormat.getNumberInstance(profileLocale())
             currentLabel.text = "${languageText("Selected period", "الفترة المحددة")} · ${comparison.currentLabel}"
             currentAmount.text = "${numberFormat.format(comparison.currentAmount)} ${languageText("DA", "دج")}"
@@ -2450,23 +2491,36 @@ class MainActivity : Activity() {
                 }
             )
             dateButton.text = SimpleDateFormat(
-                if (yearly) "yyyy" else "MMMM yyyy",
+                when {
+                    daily -> "dd MMM yyyy"
+                    yearly -> "yyyy"
+                    else -> "MMMM yyyy"
+                },
                 profileLocale()
             ).format(selectedDate.time)
             chart.points = ProfileFinance.trendPoints(
                 entries,
                 yearly,
                 selectedDate.time,
-                profileLocale()
+                profileLocale(),
+                daily
             )
-            monthButton.background = roundedSurface(if (yearly) bottomGreen else accentColor())
+            dayButton.background = roundedSurface(if (daily) accentColor() else bottomGreen)
+            monthButton.background = roundedSurface(if (!daily && !yearly) accentColor() else bottomGreen)
             yearButton.background = roundedSurface(if (yearly) accentColor() else bottomGreen)
         }
+        dayButton.setOnClickListener {
+            daily = true
+            yearly = false
+            updateChart()
+        }
         monthButton.setOnClickListener {
+            daily = false
             yearly = false
             updateChart()
         }
         yearButton.setOnClickListener {
+            daily = false
             yearly = true
             updateChart()
         }
@@ -2484,7 +2538,10 @@ class MainActivity : Activity() {
         }
         container.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(monthButton, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(dayButton, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(monthButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                setMargins(dp(8), 0, 0, 0)
+            })
             addView(yearButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
                 setMargins(dp(8), 0, 0, 0)
             })
@@ -3417,6 +3474,31 @@ class MainActivity : Activity() {
             }
             return
         }
+        if (requestCode in 952..957) {
+            if (resultCode == RESULT_OK && data?.data != null) {
+                val kind = scheduleTransferKindForRequestCode(requestCode)
+                if (kind == null) {
+                    showTransientMessage("Unknown schedule transfer action", "عملية غير معروفة لنقل الجدول", success = false)
+                    return
+                }
+                try {
+                    if (requestCode <= 954) {
+                        writeScheduleTransfer(data.data!!, kind)
+                        showTransientMessage("Schedule exported", "تم تصدير استعمال الزمن")
+                    } else {
+                        readScheduleTransfer(data.data!!, kind)
+                    }
+                } catch (error: Exception) {
+                    val message = error.message ?: "invalid file"
+                    showTransientMessage(
+                        "Schedule transfer failed: $message",
+                        "فشل نقل استعمال الزمن: $message",
+                        success = false
+                    )
+                }
+            }
+            return
+        }
         if (requestCode == topBackgroundPickRequestCode) {
             if (resultCode == RESULT_OK && data?.data != null) {
                 try {
@@ -3587,7 +3669,7 @@ class MainActivity : Activity() {
                 val icon = iconAsset("arrow_back", currentPage) ?: themeAsset("back_icon_case_page")
                 if (icon != null) setImageDrawable(icon) else {
                     setImageResource(android.R.drawable.ic_media_previous)
-                    setColorFilter(bottomGreen)
+                    setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
                 }
                 tag = "theme_background:none"
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -3619,7 +3701,7 @@ class MainActivity : Activity() {
             val icon = iconAsset("menu", currentPage)
             if (icon != null) setImageDrawable(icon) else setImageResource(android.R.drawable.ic_menu_sort_by_size)
             gravity = Gravity.CENTER
-            if (icon == null) setColorFilter(bottomGreen)
+            if (icon == null) setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { showMenu(root) }
         }
@@ -4129,12 +4211,19 @@ class MainActivity : Activity() {
         contentDescription = languageText("Show case information", "عرض معلومات الملف")
         isClickable = true
         isFocusable = true
-        setBackgroundResource(R.drawable.calendar_selected_day)
+        background = if (maktabiDarkMode) {
+            GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(darkModeInfoCircleColor)
+            }
+        } else {
+            getDrawable(R.drawable.calendar_selected_day)
+        }
         addView(TextView(this@MainActivity).apply {
             text = "i"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(ink)
+            setTextColor(if (maktabiDarkMode) paper else ink)
             gravity = Gravity.CENTER
             isClickable = false
             isFocusable = false
@@ -6886,7 +6975,7 @@ class MainActivity : Activity() {
             val icon = iconAsset("arrow_down", currentPage)
             if (icon != null) setImageDrawable(icon) else {
                 setImageResource(android.R.drawable.arrow_down_float)
-                setColorFilter(bottomGreen)
+                setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
             }
             setBackgroundColor(Color.TRANSPARENT)
             addTactilePressAnimation()
@@ -7545,7 +7634,11 @@ class MainActivity : Activity() {
         val calendarHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.calendar_header_background)
+            background = if (maktabiDarkMode) {
+                roundedSurface(darkModeCalendarHeaderColor)
+            } else {
+                getDrawable(R.drawable.calendar_header_background)
+            }
             val previous = TextView(this@MainActivity).apply {
                 text = "‹"
                 gravity = Gravity.CENTER
@@ -7630,12 +7723,21 @@ class MainActivity : Activity() {
                     textSize = 15f
                     setTextColor(
                         when {
-                            selected -> Color.WHITE
+                            selected -> if (maktabiDarkMode) paper else Color.WHITE
                             sameMonth -> ink
                             else -> muted
                         }
                     )
-                    background = if (selected) getDrawable(R.drawable.calendar_selected_day)?.mutate() else null
+                    background = if (!selected) {
+                        null
+                    } else if (maktabiDarkMode) {
+                        android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.OVAL
+                            setColor(darkModeCalendarSelectedDayColor)
+                        }
+                    } else {
+                        getDrawable(R.drawable.calendar_selected_day)?.mutate()
+                    }
                     contentDescription = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(date.time)
                     setOnClickListener {
                         selectedDate.timeInMillis = date.timeInMillis
@@ -7749,7 +7851,7 @@ class MainActivity : Activity() {
         val role = actionButtonRole(text)
         background = actionButtonBackground(role, currentPage)
             ?: assetName?.let { exactThemeAsset(it) }
-            ?: roundedSurface(bottomGreen)
+            ?: roundedSurface(if (maktabiDarkMode) darkModeButtonGreen else bottomGreen)
         elevation = dp(2).toFloat()
         setOnClickListener { action() }
     }
@@ -7814,7 +7916,7 @@ class MainActivity : Activity() {
                     view.backgroundTintList = null
                     view.background = actionButtonBackground(role, pageHint)
                         ?: themeAsset("button", pageHint)
-                        ?: roundedSurface(bottomGreen)
+                        ?: roundedSurface(if (maktabiDarkMode) darkModeButtonGreen else bottomGreen)
                     view.setTextColor(ink)
                     view.gravity = Gravity.CENTER
                     view.textAlignment = View.TEXT_ALIGNMENT_CENTER
@@ -8181,6 +8283,7 @@ class MainActivity : Activity() {
             (normalized.contains("ajouter") || normalized.contains("إضافة")) && (normalized.contains("fichier") || normalized.contains("ملف")) -> "add_file"
             normalized.contains("supprimer") || normalized.contains("حذف") -> "delete"
             normalized.contains("annuler") || normalized.contains("إلغاء") -> "cancel"
+            normalized.contains("modifier") || normalized.contains("edit") || normalized.contains("تعديل") -> "edit"
             normalized.contains("enregistrer") || normalized.contains("حفظ") || normalized.contains("créer") || normalized.contains("إنشاء") -> "save"
             normalized.contains("ajouter") || normalized.contains("إضافة") -> "add"
             else -> null
@@ -8212,26 +8315,28 @@ class MainActivity : Activity() {
     private fun Button.tabButtonStyle(selected: Boolean) {
         background = if (selected) {
             themeAsset("button_selected", currentPage)
-                ?: roundedSurface(inputGreen)
+                ?: roundedSurface(if (maktabiDarkMode) darkModeButtonOrange else inputGreen)
         } else {
             themeAsset("button", currentPage)
-                ?: roundedSurface(bottomGreen)
+                ?: roundedSurface(if (maktabiDarkMode) darkModeButtonGreen else bottomGreen)
         }
-        setTextColor(Color.BLACK)
+        setTextColor(if (maktabiDarkMode) ink else Color.BLACK)
     }
 
     private fun Button.redButtonStyle() {
-        background = exactThemeAsset("button_red_delete") ?: roundedSurface(Color.rgb(183, 55, 55))
+        background = exactThemeAsset("button_red_delete")
+            ?: roundedSurface(if (maktabiDarkMode) darkModeButtonRed else Color.rgb(183, 55, 55))
         setTextColor(ink)
     }
 
     private fun Button.tabActionStyle() {
         background = themeAsset("button_selected", currentPage)
-            ?: roundedSurface(inputGreen)
+            ?: roundedSurface(if (maktabiDarkMode) darkModeButtonOrange else inputGreen)
         setTextColor(ink)
     }
 
-    private fun sectionTitle(french: String, arabic: String): View = bilingualLabel(french, arabic, 18, ink, true)
+    private fun sectionTitle(french: String, arabic: String): View =
+        bilingualLabel(french, arabic, 18, if (maktabiDarkMode) gold else ink, true)
 
     private fun languageText(french: String, arabic: String): String = when (currentLanguage()) {
         LANG_FR -> french
@@ -8248,7 +8353,7 @@ class MainActivity : Activity() {
     private fun label(text: String, size: Int, color: Int, bold: Boolean): TextView = TextView(this).apply {
         this.text = text
         textSize = size.toFloat()
-        setTextColor(if (color != gold) Color.BLACK else color)
+        setTextColor(if (maktabiDarkMode) color else if (color != gold) Color.BLACK else color)
         typeface = fontTypefaceForLanguage(bold, currentLanguage())
     }
 
@@ -8537,8 +8642,9 @@ class MainActivity : Activity() {
     ): View {
         var passwordVisible = false
         if (isPassword) {
-            input.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
             input.setSingleLine(true)
+            input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            input.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
         }
         val eyeButton = ImageButton(this).apply {
             setImageDrawable(passwordVisibilityIcon(visible = false))
@@ -8556,6 +8662,12 @@ class MainActivity : Activity() {
         eyeButton.setOnClickListener {
             passwordVisible = !passwordVisible
             val selection = input.selectionStart.coerceAtLeast(0).coerceAtMost(input.length())
+            val passwordVariation = if (passwordVisible) {
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            input.inputType = InputType.TYPE_CLASS_TEXT or passwordVariation
             input.transformationMethod = if (passwordVisible) {
                 null
             } else {
@@ -9233,8 +9345,11 @@ class MainActivity : Activity() {
                         addView(label(targetKind, 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
                         addView(label("${payment.caseNumber}/${payment.caseYear.takeLast(2)}", 17, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
                         if (payment.indexNumber.isNotBlank()) addView(label("${payment.indexNumber}/${payment.indexYear.takeLast(2)}", 17, muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
-                        addView(label("$amountLabel: ${payment.amount} $currencyLabel${paymentDateSuffix(payment, true)}", 17, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 0))
-                        addView(label("$paidLabel: $paidTotal $currencyLabel${paymentDateSuffix(payment, false)}    $restLabel: $remaining $currencyLabel", 17, muted, false).apply { gravity = Gravity.CENTER })
+                        addView(label("$amountLabel: ${payment.amount} $currencyLabel${paymentDateSuffix(payment)}", 17, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 0))
+                        addView(label("$paidLabel: $paidTotal $currencyLabel    $restLabel: $remaining $currencyLabel", 17, muted, false).apply { gravity = Gravity.CENTER })
+                        if (payment.dateForPaid && payment.paidAmounts.isNotEmpty()) {
+                            addView(label(paidInstallmentLines(payment), 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                        }
                         addView(LinearLayout(this@MainActivity).apply {
                             orientation = LinearLayout.HORIZONTAL
                             addView(actionButton(languageText("Modifier", "تعديل")) { showEditPaymentDialog(paymentIndex) }, LinearLayout.LayoutParams(0, dp(50), 1f))
@@ -9295,11 +9410,50 @@ class MainActivity : Activity() {
         ).apply { setOnShowListener { styleTheme2Dialog(this) } }.show()
     }
 
-    private fun paymentDateSuffix(payment: Payment, forAmount: Boolean): String =
-        if (payment.date.isNotBlank() && (if (forAmount) payment.dateForAmount else payment.dateForPaid)) {
+    private fun paymentDateSuffix(payment: Payment): String =
+        if (payment.date.isNotBlank() && payment.dateForAmount) {
             " (${payment.date})"
         } else {
             ""
+        }
+
+    private fun paidInstallmentLines(payment: Payment): String =
+        if (!payment.dateForPaid) {
+            ""
+        } else {
+            payment.paidAmounts.mapIndexed { index, amount ->
+                val date = payment.paidDates.getOrNull(index).orEmpty().ifBlank {
+                    languageText("Date missing", "بدون تاريخ")
+                }
+                "$amount ${languageText("DA", "دج")} · $date"
+            }.joinToString("\n")
+        }
+
+    private fun paidInstallmentDateField(initialDate: String, editable: Boolean): TextView =
+        label(
+            initialDate.ifBlank { languageText("Choisir une date", "اختيار تاريخ") },
+            14,
+            ink,
+            false
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            background = roundedSurface(inputGreen)
+            tag = initialDate
+            if (editable) setOnClickListener { showPaymentDatePicker(this) }
+        }
+
+    private fun todayPaymentDate(): String =
+        SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date())
+
+    private fun paidInstallmentRow(input: EditText, date: TextView): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(styleInput(input), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(date, LinearLayout.LayoutParams(dp(112), -2).apply {
+                marginStart = dp(8)
+            })
         }
 
     private fun showAddPaymentDialog(
@@ -9327,12 +9481,17 @@ class MainActivity : Activity() {
         val amount = EditText(this).apply { hint = languageText("Montant", "المبلغ (DA)"); inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER }
         lateinit var refreshRemaining: () -> Unit
         val paidInputs = mutableListOf(EditText(this).apply { hint = languageText("Montant ajouté", "المبلغ المدفوع (DA)"); inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER })
+        val paidDateViews = mutableListOf<TextView>()
         val paidSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        paidSection.addView(styleInput(paidInputs.first()))
+        val firstPaidDate = paidInstallmentDateField(todayPaymentDate(), editable = false)
+        paidDateViews.add(firstPaidDate)
+        paidSection.addView(paidInstallmentRow(paidInputs.first(), firstPaidDate))
         paidSection.addView(actionButton(languageText("+ Ajouter un montant", "إضافة مبلغ")) {
             val nextPaid = EditText(this@MainActivity).apply { hint = languageText("Montant ajouté", "المبلغ المدفوع (DA)"); inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER }
+            val nextDate = paidInstallmentDateField(todayPaymentDate(), editable = false)
             paidInputs.add(nextPaid)
-            paidSection.addView(styleInput(nextPaid), paidSection.childCount - 1)
+            paidDateViews.add(nextDate)
+            paidSection.addView(paidInstallmentRow(nextPaid, nextDate), paidSection.childCount - 1)
             nextPaid.addTextChangedListener(simpleTextWatcher { refreshRemaining() })
         }, marginParams(0, 6, 0, 0))
         val remaining = TextView(this).apply { textSize = 18f; gravity = Gravity.CENTER; setTextColor(gold) }
@@ -9362,7 +9521,7 @@ class MainActivity : Activity() {
             addView(remaining, marginParams(0, 12, 0, 0))
             addView(paymentDateView, marginParams(0, 12, 0, 0))
             addView(dateForAmount, marginParams(0, 4, 0, 0))
-            addView(dateForPaid, marginParams(0, 0, 0, 0))
+            addView(dateForPaid)
         }
         rebuildTargets = {
             caseFieldHolder.removeAllViews()
@@ -9410,6 +9569,15 @@ class MainActivity : Activity() {
                     toast(languageText("Sélectionnez un dossier ou une plainte", "اختر ملفا أو شكوى"))
                     return@setPositiveButton
                 }
+                val paidEntries = paidInputs.mapIndexedNotNull { index, input ->
+                    val paidAmount = input.text.toString().toLongOrNull() ?: 0L
+                    if (paidAmount > 0L) paidAmount to (paidDateViews.getOrNull(index)?.tag as? String).orEmpty()
+                    else null
+                }
+                if (paidEntries.any { it.second.isBlank() }) {
+                    toast(languageText("Choisissez une date pour chaque montant payé", "اختر تاريخا لكل دفعة"))
+                    return@setPositiveButton
+                }
                 payments.add(Payment(
                     selectedClient,
                     target.number,
@@ -9417,11 +9585,12 @@ class MainActivity : Activity() {
                     target.indexNumber,
                     target.indexYear,
                     amount.text.toString().toLongOrNull() ?: 0L,
-                    paidInputs.map { it.text.toString().toLongOrNull() ?: 0L }.filter { it > 0L },
+                    paidEntries.map { it.first },
                     paymentDate.tag as? String ?: "",
                     dateForAmount.isChecked,
                     dateForPaid.isChecked,
-                    target.isComplaint
+                    target.isComplaint,
+                    paidEntries.map { it.second }
                 ))
                 saveLocalData()
                 onSaved?.invoke() ?: showPaymentsDialog()
@@ -9434,13 +9603,20 @@ class MainActivity : Activity() {
         val paidHint = languageText("Montant ajouté", "المبلغ المدفوع") + " (${languageText("DA", "دج")})"
         val amount = EditText(this).apply { hint = amountHint; inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER; setText(payment.amount.toString()) }
         val paidInputs = payment.paidAmounts.map { value -> EditText(this).apply { hint = paidHint; inputType = InputType.TYPE_CLASS_NUMBER; setText(value.toString()) } }.toMutableList()
+        val paidDateViews = mutableListOf<TextView>()
         if (paidInputs.isEmpty()) paidInputs.add(EditText(this).apply { hint = paidHint; inputType = InputType.TYPE_CLASS_NUMBER })
         val paidSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        paidInputs.forEach { paidSection.addView(styleInput(it), marginParams(0, 6, 0, 0)) }
+        paidInputs.forEachIndexed { index, input ->
+            val date = paidInstallmentDateField(payment.paidDates.getOrNull(index).orEmpty(), editable = true)
+            paidDateViews.add(date)
+            paidSection.addView(paidInstallmentRow(input, date), marginParams(0, 6, 0, 0))
+        }
         paidSection.addView(actionButton(languageText("+ Ajouter un montant", "إضافة مبلغ")) {
             val nextPaid = EditText(this@MainActivity).apply { hint = paidHint; inputType = InputType.TYPE_CLASS_NUMBER }
+            val nextDate = paidInstallmentDateField(todayPaymentDate(), editable = true)
             paidInputs.add(nextPaid)
-            paidSection.addView(styleInput(nextPaid), paidSection.childCount - 1)
+            paidDateViews.add(nextDate)
+            paidSection.addView(paidInstallmentRow(nextPaid, nextDate), paidSection.childCount - 1, marginParams(0, 6, 0, 0))
         }, marginParams(0, 6, 0, 0))
         val (paymentDateView, paymentDate) = paymentDateSelector(payment.date)
         val dateForAmount = CheckBox(this).apply {
@@ -9467,9 +9643,19 @@ class MainActivity : Activity() {
         showDarkMenuDialog(PopupDialogBuilder(this).setTitle(languageText("Modifier le paiement", "تعديل الدفعة")).setView(form)
             .setNegativeButton(languageText("Annuler", "إلغاء"), null)
             .setPositiveButton(languageText("Enregistrer", "حفظ")) { _, _ ->
+                val paidEntries = paidInputs.mapIndexedNotNull { index, input ->
+                    val paidAmount = input.text.toString().toLongOrNull() ?: 0L
+                    if (paidAmount > 0L) paidAmount to (paidDateViews.getOrNull(index)?.tag as? String).orEmpty()
+                    else null
+                }
+                if (paidEntries.any { it.second.isBlank() }) {
+                    toast(languageText("Choisissez une date pour chaque montant payé", "اختر تاريخا لكل دفعة"))
+                    return@setPositiveButton
+                }
                 payments[paymentIndex] = payment.copy(
                     amount = amount.text.toString().toLongOrNull() ?: 0L,
-                    paidAmounts = paidInputs.map { it.text.toString().toLongOrNull() ?: 0L }.filter { it > 0L },
+                    paidAmounts = paidEntries.map { it.first },
+                    paidDates = paidEntries.map { it.second },
                     date = paymentDate.tag as? String ?: "",
                     dateForAmount = dateForAmount.isChecked,
                     dateForPaid = dateForPaid.isChecked
@@ -9673,6 +9859,164 @@ class MainActivity : Activity() {
             background = exactThemeAsset("button_save") ?: background
         }
 
+    private fun scheduleTransferActions(kind: ScheduleTransferKind): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(actionButton(languageText("Exporter", "تصدير")) { exportSchedule(kind) }, LinearLayout.LayoutParams(0, dp(50), 1f))
+            addView(actionButton(languageText("Importer", "استيراد")) { importSchedule(kind) }, marginWeightParams(8, 1f))
+        }
+
+    private fun scheduleTransferRequestCode(kind: ScheduleTransferKind, importing: Boolean): Int =
+        when (kind) {
+            ScheduleTransferKind.COURT -> if (importing) 955 else 952
+            ScheduleTransferKind.TRIBUNAL -> if (importing) 956 else 953
+            ScheduleTransferKind.CRIMINAL -> if (importing) 957 else 954
+        }
+
+    private fun scheduleTransferKindForRequestCode(requestCode: Int): ScheduleTransferKind? =
+        when (requestCode) {
+            952, 955 -> ScheduleTransferKind.COURT
+            953, 956 -> ScheduleTransferKind.TRIBUNAL
+            954, 957 -> ScheduleTransferKind.CRIMINAL
+            else -> null
+        }
+
+    private fun exportSchedule(kind: ScheduleTransferKind) {
+        val requestCode = scheduleTransferRequestCode(kind, importing = false)
+        try {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, kind.fileName)
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }, requestCode)
+        } catch (error: Exception) {
+            showTransientMessage(
+                "Unable to export schedule: ${error.message ?: "unknown error"}",
+                "تعذر تصدير استعمال الزمن: ${error.message ?: "خطأ غير معروف"}",
+                success = false
+            )
+        }
+    }
+
+    private fun importSchedule(kind: ScheduleTransferKind) {
+        val requestCode = scheduleTransferRequestCode(kind, importing = true)
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "application/json"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }, requestCode)
+        } catch (error: Exception) {
+            showTransientMessage(
+                "Unable to open schedule file: ${error.message ?: "unknown error"}",
+                "تعذر فتح ملف استعمال الزمن: ${error.message ?: "خطأ غير معروف"}",
+                success = false
+            )
+        }
+    }
+
+    private fun scheduleTransferPayload(kind: ScheduleTransferKind): JSONObject {
+        val data = when (kind) {
+            ScheduleTransferKind.COURT ->
+                JSONObject().put("schedule", JSONObject(account.getString("workSchedule", "{}") ?: "{}"))
+            ScheduleTransferKind.TRIBUNAL ->
+                JSONObject().put("schedule", JSONObject(account.getString("tribunalSchedule", "{}") ?: "{}"))
+            ScheduleTransferKind.CRIMINAL -> {
+                val schedule = account.getString("criminalScheduleWeeks", "")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: account.getString("criminalSchedule", "{}")
+                JSONObject()
+                    .put("schedule", JSONObject(schedule ?: "{}"))
+                    .put("startDate", account.getString("criminalCycleStartDate", "").orEmpty())
+                    .put("endDate", account.getString("criminalCycleEndDate", "").orEmpty())
+                    .put("title", account.getString("criminalCycleTitle", "").orEmpty())
+                    .put("deferredCharge", account.getString("criminalDeferredCharge", "").orEmpty())
+            }
+        }
+        val kindLabel = when (kind) {
+            ScheduleTransferKind.COURT -> "court"
+            ScheduleTransferKind.TRIBUNAL -> "tribunal"
+            ScheduleTransferKind.CRIMINAL -> "criminal"
+        }
+        return JSONObject()
+            .put("format", "maktabi-emploi-schedule")
+            .put("version", 1)
+            .put("kind", kindLabel)
+            .put("data", data)
+    }
+
+    private fun writeScheduleTransfer(uri: Uri, kind: ScheduleTransferKind) {
+        val output = contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Could not open the selected file for writing")
+        output.bufferedWriter(Charsets.UTF_8).use { it.write(scheduleTransferPayload(kind).toString(2)) }
+    }
+
+    private fun readScheduleTransfer(uri: Uri, expectedKind: ScheduleTransferKind) {
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Could not open the selected file for reading")
+        val payload = input.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+        require(payload.optString("format") == "maktabi-emploi-schedule") {
+            "This is not a Maktabi schedule file"
+        }
+        require(payload.optInt("version", -1) == 1) { "Unsupported schedule file version" }
+        val expectedLabel = when (expectedKind) {
+            ScheduleTransferKind.COURT -> "court"
+            ScheduleTransferKind.TRIBUNAL -> "tribunal"
+            ScheduleTransferKind.CRIMINAL -> "criminal"
+        }
+        require(payload.optString("kind") == expectedLabel) {
+            "Choose a ${expectedLabel} schedule file for this tab"
+        }
+        val data = payload.getJSONObject("data")
+        val editor = account.edit()
+        when (expectedKind) {
+            ScheduleTransferKind.COURT -> {
+                val schedule = data.getJSONObject("schedule")
+                validateWorkScheduleTransfer(schedule)
+                editor.putString("workSchedule", schedule.toString())
+            }
+            ScheduleTransferKind.TRIBUNAL -> {
+                val schedule = data.getJSONObject("schedule")
+                validateWorkScheduleTransfer(schedule)
+                editor.putString("tribunalSchedule", schedule.toString())
+            }
+            ScheduleTransferKind.CRIMINAL -> {
+                val schedule = data.getJSONObject("schedule")
+                val weeks = schedule.getJSONArray("weeks")
+                parseCriminalWeeks(weeks)
+                editor.putString("criminalScheduleWeeks", schedule.toString())
+                    .putString("criminalCycleStartDate", data.optString("startDate"))
+                    .putString("criminalCycleEndDate", data.optString("endDate"))
+                    .putString("criminalCycleTitle", data.optString("title"))
+                    .putString("criminalDeferredCharge", data.optString("deferredCharge"))
+            }
+        }
+        editor.apply()
+        scheduleEditing = false
+        scheduleDraft.clear()
+        tribunalDraft.clear()
+        loadLocalData()
+        saveLocalData()
+        tribunalSelected = expectedKind == ScheduleTransferKind.TRIBUNAL
+        criminalSelected = expectedKind == ScheduleTransferKind.CRIMINAL
+        showUpdatesPage(false)
+        showTransientMessage(
+            "Schedule imported",
+            "تم استيراد استعمال الزمن"
+        )
+    }
+
+    private fun validateWorkScheduleTransfer(schedule: JSONObject) {
+        val validDays = setOf("Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi")
+        val days = schedule.keys()
+        while (days.hasNext()) {
+            val day = days.next()
+            require(day in validDays) { "Invalid schedule day: $day" }
+            val dayData = schedule.getJSONObject(day)
+            val entries = dayData.getJSONArray("entries")
+            for (index in 0 until entries.length()) entries.getJSONObject(index)
+        }
+    }
+
     private fun workScheduleGrid(isTribunal: Boolean): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -9705,7 +10049,8 @@ class MainActivity : Activity() {
                 addView(actionButton(languageText("Annuler", "إلغاء")) { draft.clear(); scheduleEditing = false; showUpdatesPage(false) }.apply { background = exactThemeAsset("button_red_cancel") ?: roundedSurface(Color.rgb(183, 55, 55)) }, marginWeightParams(8, 1f))
             }, marginParams(0, 0, 0, 10))
         } else {
-                addView(actionButton(languageText("Modifier", "تعديل")) { draft.clear(); schedule.forEach { (day, data) -> draft[day] = data }; scheduleEditing = true; showUpdatesPage(false) }.apply { tabActionStyle() }, marginParams(0, 0, 0, 10))
+            addView(actionButton(languageText("Modifier", "تعديل")) { draft.clear(); schedule.forEach { (day, data) -> draft[day] = data }; scheduleEditing = true; showUpdatesPage(false) }.apply { tabActionStyle() }, marginParams(0, 0, 0, 10))
+            addView(scheduleTransferActions(if (isTribunal) ScheduleTransferKind.TRIBUNAL else ScheduleTransferKind.COURT), marginParams(0, 0, 0, 10))
         }
         table.addView(HorizontalScrollView(this@MainActivity).apply {
             isHorizontalScrollBarEnabled = false
@@ -9765,6 +10110,9 @@ class MainActivity : Activity() {
             addView(actionButton(languageText("＋ Ajouter un cycle", "إضافة دورة جديدة")) {
                 startNewCriminalCycle(days)
             }.apply { tabActionStyle() }, marginParams(0, 0, 0, 10))
+            if (!scheduleEditing) {
+                addView(scheduleTransferActions(ScheduleTransferKind.CRIMINAL), marginParams(0, 0, 0, 10))
+            }
             return@apply
         }
 
@@ -9816,6 +10164,7 @@ class MainActivity : Activity() {
                     background = roundedSurface(bottomGreen)
                 }, marginWeightParams(8, 1f))
             }, marginParams(0, 0, 0, 10))
+            addView(scheduleTransferActions(ScheduleTransferKind.CRIMINAL), marginParams(0, 0, 0, 10))
         } else {
             addView(criminalScheduleEditorActions(), marginParams(0, 0, 0, 10))
         }
@@ -10826,7 +11175,7 @@ class MainActivity : Activity() {
                 isEnabled = scheduleEditing
                 visibility = if (scheduleEditing) View.VISIBLE else View.GONE
                 background = exactThemeAsset("+_button_modifier_emploi_de_temp_page") ?: roundedSurface(Color.rgb(183, 55, 55))
-                setTextColor(Color.BLACK)
+                setTextColor(if (maktabiDarkMode) ink else Color.BLACK)
             }, LinearLayout.LayoutParams(dp(100), dp(48)))
             addView(actionButton("-") {
                 captureScheduleDay(dayContainer, day.first, isTribunal, draft)?.let { draft[day.first] = it }
@@ -10846,7 +11195,7 @@ class MainActivity : Activity() {
                 isEnabled = scheduleEditing
                 visibility = if (scheduleEditing) View.VISIBLE else View.GONE
                 background = exactThemeAsset("-_button_modifier_emploi_de_temp_page") ?: roundedSurface(Color.rgb(183, 55, 55))
-                setTextColor(Color.BLACK)
+                setTextColor(if (maktabiDarkMode) ink else Color.BLACK)
             }, LinearLayout.LayoutParams(dp(100), dp(48)).apply { setMargins(dp(4), 0, 0, 0) })
         }
         addView(controls, LinearLayout.LayoutParams(dp(360), dp(66)).apply { setMargins(0, dp(6), 0, 0) })
@@ -12231,6 +12580,7 @@ class MainActivity : Activity() {
                 getSharedPreferences("maktabi_prefs", MODE_PRIVATE).edit()
                     .putBoolean("darkMode", enabled)
                     .apply()
+                cachedTopBackgroundOverlay = null
                 setMaktabiDarkMode(enabled)
                 applyThemeBars()
                 choiceDialog.dismiss()
@@ -12321,7 +12671,8 @@ class MainActivity : Activity() {
     }
 
     private fun loadBackgroundBasePreview(): Bitmap? {
-        val source = assets.open("theme3/background.png").use { BitmapFactory.decodeStream(it) } ?: return null
+        val assetPath = dashboardBaseAssetPath()
+        val source = assets.open(assetPath).use { BitmapFactory.decodeStream(it) } ?: return null
         val preview = normalizeTopBackgroundBitmap(source)
         if (preview !== source) source.recycle()
         return preview
@@ -12689,8 +13040,11 @@ class MainActivity : Activity() {
                     addView(label(targetTitle?.ifBlank { targetKind } ?: targetKind, 18, ink, true).apply { gravity = Gravity.CENTER })
                     addView(label(targetKind, 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
                     addView(label("${payment.caseNumber}/${payment.caseYear.takeLast(2)}", 17, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
-                    addView(label("${payment.amount} DA${paymentDateSuffix(payment, true)}", 20, ink, true).apply { gravity = Gravity.CENTER })
-                    addView(label("Payé: $paidTotal DA${paymentDateSuffix(payment, false)}    Reste: $remaining DA", 17, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 5, 0, 0))
+                    addView(label("${payment.amount} DA${paymentDateSuffix(payment)}", 20, ink, true).apply { gravity = Gravity.CENTER })
+                    addView(label("Payé: $paidTotal DA    Reste: $remaining DA", 17, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 5, 0, 0))
+                    if (payment.dateForPaid && payment.paidAmounts.isNotEmpty()) {
+                        addView(label(paidInstallmentLines(payment), 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                    }
                     addView(LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         addView(actionButton(languageText("Modifier", "تعديل")) { showEditPaymentDialog(paymentIndex) { showClientDetails(client) } }, LinearLayout.LayoutParams(0, dp(50), 1f))
@@ -13868,8 +14222,11 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(dp(14), dp(12), dp(14), dp(12))
                     applyCardBackground("payments_payment", popupGreen)
-                    addView(label("${languageText("Montant", "المبلغ")}: ${payment.amount} ${languageText("DA", "دج")}${paymentDateSuffix(payment, true)}", 18, ink, true).apply { gravity = Gravity.CENTER })
-                    addView(label("${languageText("Payé", "مدفوع")}: $paidTotal ${languageText("DA", "دج")}${paymentDateSuffix(payment, false)}    ${languageText("Reste", "الباقي")}: $remaining ${languageText("DA", "دج")}", 17, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 5, 0, 0))
+                    addView(label("${languageText("Montant", "المبلغ")}: ${payment.amount} ${languageText("DA", "دج")}${paymentDateSuffix(payment)}", 18, ink, true).apply { gravity = Gravity.CENTER })
+                    addView(label("${languageText("Payé", "مدفوع")}: $paidTotal ${languageText("DA", "دج")}    ${languageText("Reste", "الباقي")}: $remaining ${languageText("DA", "دج")}", 17, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 5, 0, 0))
+                    if (payment.dateForPaid && payment.paidAmounts.isNotEmpty()) {
+                        addView(label(paidInstallmentLines(payment), 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                    }
                     isClickable = true
                     isFocusable = true
                     setOnClickListener { showClosedCasePaymentActions(paymentIndex, record, payment, paidTotal, remaining) }
@@ -13911,8 +14268,9 @@ class MainActivity : Activity() {
 
     private fun showClosedCasePaymentActions(paymentIndex: Int, record: CaseRecord, payment: Payment, paidTotal: Long, remaining: Long) {
         val message = buildString {
-            append("${languageText("Montant", "المبلغ")}: ${payment.amount} ${languageText("DA", "دج")}${paymentDateSuffix(payment, true)}")
-            append("\n${languageText("Payé", "مدفوع")}: $paidTotal ${languageText("DA", "دج")}${paymentDateSuffix(payment, false)}")
+            append("${languageText("Montant", "المبلغ")}: ${payment.amount} ${languageText("DA", "دج")}${paymentDateSuffix(payment)}")
+            append("\n${languageText("Payé", "مدفوع")}: $paidTotal ${languageText("DA", "دج")}")
+            if (payment.dateForPaid && payment.paidAmounts.isNotEmpty()) append("\n${paidInstallmentLines(payment)}")
             append("\n${languageText("Reste", "الباقي")}: $remaining ${languageText("DA", "دج")}")
         }
         val dialog = PopupDialogBuilder(this)
@@ -14965,7 +15323,7 @@ class MainActivity : Activity() {
                 val icon = iconAsset("save", currentPage)
                 if (icon != null) setImageDrawable(icon) else {
                     setImageResource(android.R.drawable.ic_menu_save)
-                    setColorFilter(bottomGreen)
+                    setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
                 }
                 }
             }, FrameLayout.LayoutParams(-1, -1))
@@ -16653,8 +17011,11 @@ class MainActivity : Activity() {
                         setPadding(dp(12), dp(10), dp(12), dp(10))
                         background = exactThemeAsset("card_payments_payment") ?: roundedSurface(inputGreen)
                         addView(label(displayClientName(payment.client), 16, ink, true).apply { gravity = Gravity.CENTER })
-                        addView(label("${languageText("Montant", "المبلغ")}: ${payment.amount} ${languageText("DA", "دج")}${paymentDateSuffix(payment, true)}", 16, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                        addView(label("${languageText("Montant", "المبلغ")}: ${payment.amount} ${languageText("DA", "دج")}${paymentDateSuffix(payment)}", 16, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
                         addView(label("${languageText("Payé", "مدفوع")}: $paidTotal ${languageText("DA", "دج")}    ${languageText("Reste", "الباقي")}: $remaining ${languageText("DA", "دج")}", 15, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                        if (payment.dateForPaid && payment.paidAmounts.isNotEmpty()) {
+                            addView(label(paidInstallmentLines(payment), 13, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+                        }
                         addView(actionButton(languageText("Modifier", "تعديل")) { showEditPaymentDialog(paymentIndex) { showComplaintDetails(complaint) } }, marginParams(0, 6, 0, 0))
                     }, marginParams(0, 0, 0, 8))
                 }
@@ -17729,7 +18090,10 @@ class MainActivity : Activity() {
         } else {
             themeAsset("button_menu") ?: roundedSurface(green)
         }
-        addView(label(text, 14, if (selected) ink else Color.WHITE, selected).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+        addView(label(text, 14, if (selected && !maktabiDarkMode) ink else Color.WHITE, selected).apply {
+            gravity = Gravity.CENTER
+            if (maktabiDarkMode) tag = "theme3_text_white"
+        }, LinearLayout.LayoutParams(-1, -2))
         setOnClickListener { action() }
         layoutParams = LinearLayout.LayoutParams(-1, dp(52)).apply { setMargins(0, dp(2), 0, dp(2)) }
     }

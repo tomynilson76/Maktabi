@@ -4,6 +4,8 @@ The original Maktabi theme artwork and bundled language fonts were created by Me
 
 The app uses the Premium theme assets in `theme3` and the fixed language fonts `fonts/arabic_1.ttf` and `fonts/french_1.ttf`. Keep those files in place when updating the app's assets.
 
+Dark-mode colors are editable in `Dark Mode/theme.json`, and dark-mode images are independently editable in `Dark Mode/theme3/`. The app uses that complete copied asset set only in dark mode; light mode keeps the original `theme3` artwork and backgrounds. See `Dark Mode/README.md` for details.
+
 Theme3 images use shared names for page backgrounds, buttons, inputs, popups, and cards. Page-specific controls can use a page suffix, such as `button_dashboard.png` or `popup_profile.png`; the app checks the page-specific image before the generic image.
 
 The dashboard notification bell uses `theme3/icon_notification_bell.png`; replace that PNG to customize the bell.

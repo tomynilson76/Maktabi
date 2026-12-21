@@ -101,9 +101,28 @@ internal object ProfileFinance {
         entries: List<ProfileTrendEntry>,
         yearly: Boolean,
         selectedDate: Date,
-        locale: Locale
+        locale: Locale,
+        daily: Boolean = false
     ): List<ProfileTrendPoint> {
         val selected = Calendar.getInstance().apply { time = selectedDate }
+        if (daily) {
+            val first = Calendar.getInstance().apply {
+                time = selectedDate
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val daysInMonth = first.getActualMaximum(Calendar.DAY_OF_MONTH)
+            return (1..daysInMonth).map { day ->
+                val start = first.clone() as Calendar
+                start.set(Calendar.DAY_OF_MONTH, day)
+                val end = start.clone() as Calendar
+                end.add(Calendar.DAY_OF_MONTH, 1)
+                ProfileTrendPoint(day.toString(), totalBetween(entries, start.time, end.time))
+            }
+        }
         if (yearly) {
             val selectedYear = selected.get(Calendar.YEAR)
             return (selectedYear - 4..selectedYear).map { year ->
@@ -140,24 +159,37 @@ internal object ProfileFinance {
         entries: List<ProfileTrendEntry>,
         yearly: Boolean,
         selectedDate: Date,
-        locale: Locale
+        locale: Locale,
+        daily: Boolean = false
     ): ProfileTrendComparison {
         val currentStart = Calendar.getInstance().apply {
             time = selectedDate
-            set(Calendar.DAY_OF_MONTH, 1)
+            if (!daily) set(Calendar.DAY_OF_MONTH, 1)
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            if (yearly) set(Calendar.MONTH, Calendar.JANUARY)
+            if (yearly && !daily) set(Calendar.MONTH, Calendar.JANUARY)
         }
         val previousStart = currentStart.clone() as Calendar
-        previousStart.add(if (yearly) Calendar.YEAR else Calendar.MONTH, -1)
+        val periodField = when {
+            daily -> Calendar.DAY_OF_MONTH
+            yearly -> Calendar.YEAR
+            else -> Calendar.MONTH
+        }
+        previousStart.add(periodField, -1)
         val currentEnd = currentStart.clone() as Calendar
-        currentEnd.add(if (yearly) Calendar.YEAR else Calendar.MONTH, 1)
+        currentEnd.add(periodField, 1)
         val previousEnd = previousStart.clone() as Calendar
-        previousEnd.add(if (yearly) Calendar.YEAR else Calendar.MONTH, 1)
-        val labelFormat = SimpleDateFormat(if (yearly) "yyyy" else "MMMM yyyy", locale)
+        previousEnd.add(periodField, 1)
+        val labelFormat = SimpleDateFormat(
+            when {
+                daily -> "dd MMMM yyyy"
+                yearly -> "yyyy"
+                else -> "MMMM yyyy"
+            },
+            locale
+        )
         return ProfileTrendComparison(
             labelFormat.format(currentStart.time),
             labelFormat.format(previousStart.time),

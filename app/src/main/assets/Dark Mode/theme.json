@@ -1,0 +1,20 @@
+{
+  "assetOverlayAlpha": 155,
+  "colors": {
+    "ink": "#E7EBF4",
+    "muted": "#9DA9BA",
+    "paper": "#06101E",
+    "gold": "#D7A43A",
+    "green": "#49A160",
+    "popup": "#0D192A",
+    "menu": "#0A1627",
+    "bottom": "#040A13",
+    "input": "#0B1727",
+    "infoCircle": "#37A25E",
+    "buttonGreen": "#2E7A4D",
+    "buttonOrange": "#D69B2F",
+    "buttonRed": "#B74038",
+    "calendarHeader": "#0A1627",
+    "calendarSelectedDay": "#D69B2F"
+  }
+}

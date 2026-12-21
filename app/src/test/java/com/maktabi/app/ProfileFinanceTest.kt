@@ -38,6 +38,35 @@ class ProfileFinanceTest {
     }
 
     @Test
+    fun comparesSelectedDayWithPreviousDayAndBuildsDailyTotals() {
+        val entries = listOf(
+            ProfileTrendEntry("14/12/2026", listOf(4_000)),
+            ProfileTrendEntry("15/12/2026", listOf(2_500, 1_500)),
+            ProfileTrendEntry("15/11/2026", listOf(20_000))
+        )
+        val selectedDate = Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 15) }.time
+
+        val comparison = ProfileFinance.comparison(entries, false, selectedDate, Locale.US, daily = true)
+        val points = ProfileFinance.trendPoints(entries, false, selectedDate, Locale.US, daily = true)
+
+        assertEquals(4_000L, comparison.previousAmount)
+        assertEquals(4_000L, comparison.currentAmount)
+        assertEquals(31, points.size)
+        assertEquals(4_000L, points[14].amount)
+        assertEquals("15", points[14].label)
+    }
+
+    @Test
+    fun dailyTrendUsesCorrectNumberOfDaysForLeapFebruary() {
+        val selectedDate = Calendar.getInstance().apply { set(2024, Calendar.FEBRUARY, 10) }.time
+
+        val points = ProfileFinance.trendPoints(emptyList(), false, selectedDate, Locale.US, daily = true)
+
+        assertEquals(29, points.size)
+        assertEquals("29", points.last().label)
+    }
+
+    @Test
     fun usesAnnualPeriodsForStatutoryExpensesAndMonthlyPeriodsForRent() {
         val throughDate = ProfileFinance.parseDate("2026-03-15")!!
 

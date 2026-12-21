@@ -86,7 +86,9 @@ internal class ProfileTrendChartView(
         points.forEachIndexed { index, point ->
             val (x, y) = positions[index]
             canvas.drawCircle(x, y, 4f * density, pointPaint)
-            canvas.drawText(point.label, x, height - 9f * density, labelPaint)
+            if (points.size <= 16 || index % 5 == 0 || index == points.lastIndex) {
+                canvas.drawText(point.label, x, height - 9f * density, labelPaint)
+            }
         }
     }
 }

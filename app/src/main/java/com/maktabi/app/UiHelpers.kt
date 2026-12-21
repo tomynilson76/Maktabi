@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Context.MODE_PRIVATE
 import android.graphics.Color
 import android.graphics.Typeface
+import android.util.Log
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Drawable
 import android.text.Editable
@@ -21,6 +22,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.CompoundButton
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
 
 /** App language preference: "fr" (French only) or "ar" (Arabic only). */
 const val LANG_FR = "fr"
@@ -31,6 +35,63 @@ fun Context.currentLanguage(): String =
     if (getSharedPreferences("maktabi_prefs", MODE_PRIVATE).getString("language", LANG_AR) == LANG_FR) LANG_FR else LANG_AR
 
 var maktabiDarkMode = false
+    private set
+var maktabiDarkAssetOverlayAlpha = 155
+    private set
+var maktabiDarkAssetOverlayColor = Color.rgb(6, 16, 30)
+    private set
+
+private data class DarkModePalette(
+    val ink: Int,
+    val muted: Int,
+    val paper: Int,
+    val gold: Int,
+    val green: Int,
+    val popup: Int,
+    val menu: Int,
+    val bottom: Int,
+    val input: Int,
+    val infoCircle: Int,
+    val buttonGreen: Int,
+    val buttonOrange: Int,
+    val buttonRed: Int,
+    val calendarHeader: Int,
+    val calendarSelectedDay: Int,
+    val assetOverlayAlpha: Int
+) {
+    companion object {
+        val DEFAULT = DarkModePalette(
+            Color.rgb(231, 235, 244),
+            Color.rgb(157, 169, 186),
+            Color.rgb(6, 16, 30),
+            Color.rgb(215, 164, 58),
+            Color.rgb(73, 161, 96),
+            Color.rgb(13, 25, 42),
+            Color.rgb(10, 22, 39),
+            Color.rgb(4, 10, 19),
+            Color.rgb(11, 23, 39),
+            Color.rgb(55, 162, 94),
+            Color.rgb(46, 122, 77),
+            Color.rgb(214, 155, 47),
+            Color.rgb(183, 64, 56),
+            Color.rgb(10, 22, 39),
+            Color.rgb(214, 155, 47),
+            155
+        )
+    }
+}
+
+var darkModeInfoCircleColor = Color.rgb(55, 162, 94)
+    private set
+var darkModeButtonGreen = Color.rgb(46, 122, 77)
+    private set
+var darkModeButtonOrange = Color.rgb(214, 155, 47)
+    private set
+var darkModeButtonRed = Color.rgb(183, 64, 56)
+    private set
+var darkModeCalendarHeaderColor = Color.rgb(10, 22, 39)
+    private set
+var darkModeCalendarSelectedDayColor = Color.rgb(214, 155, 47)
     private set
 
 var ink = Color.rgb(23, 33, 43)
@@ -54,19 +115,28 @@ var bottomGreen = Color.rgb(36, 115, 93)
 var inputGreen = Color.rgb(239, 244, 240)
     private set
 
-fun setMaktabiDarkMode(enabled: Boolean) {
+fun Context.setMaktabiDarkMode(enabled: Boolean) {
     maktabiDarkMode = enabled
     if (enabled) {
-        ink = Color.rgb(230, 237, 243)
-        muted = Color.rgb(157, 167, 177)
-        paper = Color.rgb(13, 17, 23)
-        gold = Color.rgb(227, 179, 65)
-        green = Color.rgb(88, 166, 255)
-        pageGreen = Color.rgb(13, 17, 23)
-        popupGreen = Color.rgb(22, 27, 34)
-        menuGreen = Color.rgb(33, 38, 45)
-        bottomGreen = Color.rgb(48, 54, 61)
-        inputGreen = Color.rgb(13, 17, 23)
+        val palette = loadDarkModePalette()
+        ink = palette.ink
+        muted = palette.muted
+        paper = palette.paper
+        gold = palette.gold
+        green = palette.green
+        pageGreen = palette.paper
+        popupGreen = palette.popup
+        menuGreen = palette.menu
+        bottomGreen = palette.bottom
+        inputGreen = palette.input
+        darkModeInfoCircleColor = palette.infoCircle
+        darkModeButtonGreen = palette.buttonGreen
+        darkModeButtonOrange = palette.buttonOrange
+        darkModeButtonRed = palette.buttonRed
+        darkModeCalendarHeaderColor = palette.calendarHeader
+        darkModeCalendarSelectedDayColor = palette.calendarSelectedDay
+        maktabiDarkAssetOverlayColor = palette.paper
+        maktabiDarkAssetOverlayAlpha = palette.assetOverlayAlpha
     } else {
         ink = Color.rgb(23, 33, 43)
         muted = Color.rgb(102, 114, 125)
@@ -78,6 +148,50 @@ fun setMaktabiDarkMode(enabled: Boolean) {
         menuGreen = Color.rgb(240, 242, 239)
         bottomGreen = Color.rgb(36, 115, 93)
         inputGreen = Color.rgb(239, 244, 240)
+        darkModeInfoCircleColor = Color.rgb(55, 162, 94)
+        darkModeButtonGreen = Color.rgb(46, 122, 77)
+        darkModeButtonOrange = Color.rgb(214, 155, 47)
+        darkModeButtonRed = Color.rgb(183, 64, 56)
+        darkModeCalendarHeaderColor = Color.rgb(10, 22, 39)
+        darkModeCalendarSelectedDayColor = Color.rgb(214, 155, 47)
+        maktabiDarkAssetOverlayColor = Color.BLACK
+    }
+}
+
+private fun Context.loadDarkModePalette(): DarkModePalette {
+    return try {
+        val json = assets.open("Dark Mode/theme.json").bufferedReader().use { it.readText() }
+        val config = JSONObject(json)
+        val colors = config.getJSONObject("colors")
+        val overlayAlpha = config.getInt("assetOverlayAlpha")
+        require(overlayAlpha in 0..255) { "assetOverlayAlpha must be between 0 and 255" }
+        DarkModePalette(
+            Color.parseColor(colors.getString("ink")),
+            Color.parseColor(colors.getString("muted")),
+            Color.parseColor(colors.getString("paper")),
+            Color.parseColor(colors.getString("gold")),
+            Color.parseColor(colors.getString("green")),
+            Color.parseColor(colors.getString("popup")),
+            Color.parseColor(colors.getString("menu")),
+            Color.parseColor(colors.getString("bottom")),
+            Color.parseColor(colors.getString("input")),
+            Color.parseColor(colors.getString("infoCircle")),
+            Color.parseColor(colors.getString("buttonGreen")),
+            Color.parseColor(colors.getString("buttonOrange")),
+            Color.parseColor(colors.getString("buttonRed")),
+            Color.parseColor(colors.getString("calendarHeader")),
+            Color.parseColor(colors.getString("calendarSelectedDay")),
+            overlayAlpha
+        )
+    } catch (error: IOException) {
+        Log.e("MaktabiTheme", "Unable to read Dark Mode/theme.json; using built-in defaults", error)
+        DarkModePalette.DEFAULT
+    } catch (error: JSONException) {
+        Log.e("MaktabiTheme", "Invalid Dark Mode/theme.json; using built-in defaults", error)
+        DarkModePalette.DEFAULT
+    } catch (error: IllegalArgumentException) {
+        Log.e("MaktabiTheme", "Invalid value in Dark Mode/theme.json; using built-in defaults", error)
+        DarkModePalette.DEFAULT
     }
 }
 
@@ -96,7 +210,7 @@ fun Context.accentColor(): Int = gold
 
 /** Applies the theme3 page background. */
 fun View.applyPageBackground() {
-    val folder = "theme3"
+    val folder = if (maktabiDarkMode) "Dark Mode/theme3" else "theme3"
     background = runCatching {
         context.assets.open("$folder/welcome.png").use { Drawable.createFromStream(it, "$folder/welcome.png") }
     }.getOrNull()
