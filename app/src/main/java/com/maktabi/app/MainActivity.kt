@@ -4516,9 +4516,7 @@ class MainActivity : Activity() {
                 val clientParties = AppealPartyParser.parse(audience.client, "appellant")
                 val adverseParties = AppealPartyParser.parse(audience.adverse, "respondent")
                 val sourceDeliberation = sourceCase?.let { original ->
-                    caseUpdates[caseKey(original)].orEmpty().lastOrNull {
-                        isDeliberationUpdate(it) || it.reason.contains("مداولة", ignoreCase = true)
-                    }
+                    caseUpdates[caseKey(original)].orEmpty().lastOrNull(::isDeliberationUpdate)
                 }
                 val baseCase = sourceCase ?: CaseRecord(
                     number = "",
@@ -5241,10 +5239,7 @@ class MainActivity : Activity() {
         isCriminalAppealDeadlineCase(record) || isCourtEightDayAppealCase(record)
 
     private fun isDeliberationUpdate(update: CaseUpdate): Boolean =
-        update.status.startsWith("Délibération", ignoreCase = true) ||
-            update.status.startsWith("مداولة") ||
-            update.reason.contains("Délibération", ignoreCase = true) ||
-            update.reason.contains("مداولة")
+        ScheduleInfoMatcher.isDeliberationStatus(update.status)
 
     private fun isOppositionUpdate(update: CaseUpdate): Boolean =
         update.status.contains("opposition", ignoreCase = true) ||
@@ -5359,7 +5354,7 @@ class MainActivity : Activity() {
         caseUpdates[caseKey(record)].orEmpty().lastOrNull(::isDeliberationUpdate)
 
     private fun deliberationDate(record: CaseRecord): String? = caseUpdates[caseKey(record)].orEmpty()
-        .filter { isDeliberationUpdate(it) || it.reason.contains("مداولة") }
+        .filter(::isDeliberationUpdate)
         .mapNotNull { update ->
             Regex("(\\d{2})/(\\d{2})/(\\d{4})").find(update.date)?.let { match -> "${match.groupValues[3]}-${match.groupValues[2]}-${match.groupValues[1]}" to update.date }
         }
@@ -16350,13 +16345,7 @@ class MainActivity : Activity() {
         val audience = format.parse(upcomingDate(record)) ?: return@runCatching 0L
         val updates = caseUpdates[caseKey(record)].orEmpty()
         val latestUpdate = updates.lastOrNull()
-        val isDeliberation = latestUpdate != null && (
-            latestUpdate.status.startsWith("Délibération", true) ||
-            latestUpdate.status.startsWith("مداولة") ||
-            latestUpdate.reason.contains("Délibération", true) ||
-            latestUpdate.reason.contains("مداولة", true) ||
-            latestUpdate.reason.contains("للمداولة", true)
-        )
+        val isDeliberation = latestUpdate?.let { isDeliberationUpdate(it) } == true
         val normalizedType = record.type.lowercase(Locale.ROOT)
         val isMisdemeanorOrContravention = normalizedType.contains("جنح") || normalizedType.contains("مخالفات") ||
             normalizedType.contains("délit") || normalizedType.contains("contravention")

@@ -34,6 +34,10 @@ internal object ScheduleInfoMatcher {
         updateDates.asReversed().firstNotNullOfOrNull(::normalizeDateForSchedule)
             ?: normalizeDateForSchedule(hearingDate)
 
+    fun isDeliberationStatus(status: String): Boolean =
+        status.startsWith("Délibération", ignoreCase = true) ||
+            status.startsWith("مداولة")
+
     fun normalizeDateForSchedule(value: String): String? {
         val dateValue = Regex("\\d{2}/\\d{2}/\\d{4}|\\d{4}-\\d{2}-\\d{2}").find(value)?.value ?: return null
         for (pattern in listOf("dd/MM/yyyy", "yyyy-MM-dd")) {

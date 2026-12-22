@@ -41,6 +41,25 @@ class ScheduleInfoMatcherTest {
     }
 
     @Test
+    fun hearingScheduledForDeliberationRemainsTheCurrentHearing() {
+        val updates = listOf(
+            CaseUpdate("22/12/2026", "مؤجلة", "جوابنا"),
+            CaseUpdate("05/01/2027", "مؤجلة", "للمداولة")
+        )
+
+        assertTrue(ScheduleInfoMatcher.isDeliberationStatus("Délibération · Présentiel"))
+        assertTrue(ScheduleInfoMatcher.isDeliberationStatus("مداولة · حضوري"))
+        assertFalse(ScheduleInfoMatcher.isDeliberationStatus("مؤجلة"))
+        assertEquals(
+            "05/01/2027",
+            ScheduleInfoMatcher.currentHearingDate(
+                "22/12/2026",
+                updates.filterNot { ScheduleInfoMatcher.isDeliberationStatus(it.status) }.map { it.date }
+            )
+        )
+    }
+
+    @Test
     fun normalizesDayMonthAndIsoDatesForScheduleLookup() {
         assertEquals("22/12/2026", ScheduleInfoMatcher.normalizeDateForSchedule("22/12/2026"))
         assertEquals("22/12/2026", ScheduleInfoMatcher.normalizeDateForSchedule("2026-12-22"))
