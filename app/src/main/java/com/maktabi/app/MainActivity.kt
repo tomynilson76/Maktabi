@@ -3705,6 +3705,15 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { showMenu(root) }
         }
+        if (currentPage == "dashboard") {
+            addView(ImageButton(this@MainActivity).apply {
+                contentDescription = languageText("Synchroniser", "مزامنة")
+                setImageResource(android.R.drawable.ic_popup_sync)
+                setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
+                background = roundedSurface(Color.TRANSPARENT)
+                setOnClickListener { synchronizeAccountNow() }
+            }, LinearLayout.LayoutParams(dp(42), dp(48)).apply { setMargins(0, 0, dp(4), 0) })
+        }
         addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)))
     }
 
@@ -4275,8 +4284,8 @@ class MainActivity : Activity() {
 
     private fun hearingSquares(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        val records = caseRecords.filter { !it.disposed && nextUpcomingAudience(it) != null }
-            .sortedBy { nextUpcomingAudience(it)?.first ?: "9999-99-99" }
+        val records = caseRecords.filter { !it.disposed && nextDashboardUpcomingAudience(it) != null }
+            .sortedBy { nextDashboardUpcomingAudience(it)?.first ?: "9999-99-99" }
             .distinctBy { caseKey(it) }
         val newAppealAudiences = recoursAudiences.filter {
             !it.archived &&
@@ -4289,7 +4298,7 @@ class MainActivity : Activity() {
             return@apply
         }
         val audienceCards = records.mapNotNull { record ->
-            nextUpcomingAudience(record)?.let { (dateKey, _) ->
+            nextDashboardUpcomingAudience(record)?.let { (dateKey, _) ->
                 dateKey to hearingSquare(record, "Audience", "جلسة", upcomingDate(record), upcomingDate(record), gold)
             }
         } + newAppealAudiences.mapNotNull { audience ->
@@ -4706,7 +4715,10 @@ class MainActivity : Activity() {
     private fun pastAudiencesSection(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         val records = caseRecords
-            .filter { (!it.disposed || hasOppositionUpdate(it)) && agendaDate(it) != null && upcomingAudienceCutoff(it) <= System.currentTimeMillis() }
+            .filter {
+                (!it.disposed || hasOppositionUpdate(it)) &&
+                    dashboardAudienceCutoff(it)?.let { cutoff -> cutoff <= System.currentTimeMillis() } == true
+            }
             .sortedBy { agendaDate(it) }
             .distinctBy { caseKey(it) }
         if (records.isEmpty()) {
@@ -6853,6 +6865,18 @@ class MainActivity : Activity() {
             }
             .minByOrNull { it.first }
     }
+
+    private fun nextDashboardUpcomingAudience(record: CaseRecord): Pair<String, String>? {
+        val now = System.currentTimeMillis()
+        return audienceDateEntries(record)
+            .filter { (dateKey, date) ->
+                dateKey >= todayKey() && (audienceCutoff(date, record) ?: 0L) > now
+            }
+            .minByOrNull { it.first }
+    }
+
+    private fun dashboardAudienceCutoff(record: CaseRecord): Long? =
+        audienceDateEntries(record).firstOrNull()?.second?.let { audienceCutoff(it, record) }
 
     private fun upcomingDate(record: CaseRecord): String =
         nextUpcomingAudience(record)?.second
@@ -16780,13 +16804,6 @@ class MainActivity : Activity() {
                         .apply { gravity = Gravity.CENTER },
                     LinearLayout.LayoutParams(-2, -1)
                 )
-                addView(ImageButton(this@MainActivity).apply {
-                    contentDescription = languageText("Synchroniser", "مزامنة")
-                    setImageResource(android.R.drawable.ic_popup_sync)
-                    setColorFilter(Color.WHITE)
-                    background = roundedSurface(Color.TRANSPARENT)
-                    setOnClickListener { synchronizeAccountNow() }
-                }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { setMargins(dp(8), 0, 0, 0) })
             }, LinearLayout.LayoutParams(-1, dp(46)))
         }
         setContentView(pageWithHeader(ScrollView(this).apply { isFillViewport = true; addView(content, FrameLayout.LayoutParams(-1, -1)) }))
