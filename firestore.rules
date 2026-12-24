@@ -10,9 +10,57 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email == "tomynilso@gmail.com";
     }
 
+    function hasMaktabiLicense() {
+      return isNotificationAdmin()
+        || (signedIn()
+          && exists(/databases/$(database)/documents/maktabiLicenses/$(request.auth.uid)));
+    }
+
+    match /activationCodes/{codeId} {
+      allow get: if isNotificationAdmin()
+        || (signedIn() && resource.data.status == "available");
+      allow list: if isNotificationAdmin();
+      allow create: if isNotificationAdmin()
+        && request.resource.data.keys().hasOnly(["status", "createdBy", "createdAt"])
+        && request.resource.data.status == "available"
+        && request.resource.data.createdBy == request.auth.token.email
+        && request.resource.data.createdAt == request.time;
+      allow update: if isNotificationAdmin()
+        || (signedIn()
+          && resource.data.status == "available"
+          && request.resource.data.keys().hasOnly([
+            "status", "createdBy", "createdAt", "usedBy", "usedByEmail", "usedAt"
+          ])
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["status", "usedBy", "usedByEmail", "usedAt"])
+          && request.resource.data.status == "used"
+          && request.resource.data.usedBy == request.auth.uid
+          && request.resource.data.usedByEmail == request.auth.token.email
+          && request.resource.data.usedAt == request.time);
+      allow delete: if isNotificationAdmin();
+    }
+
+    match /maktabiLicenses/{userId} {
+      allow get: if isNotificationAdmin() || (signedIn() && request.auth.uid == userId);
+      allow list: if isNotificationAdmin();
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(["uid", "email", "codeId", "activatedAt"])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.codeId is string
+        && request.resource.data.activatedAt == request.time
+        && getAfter(/databases/$(database)/documents/activationCodes/$(request.resource.data.codeId)).data.status == "used"
+        && getAfter(/databases/$(database)/documents/activationCodes/$(request.resource.data.codeId)).data.usedBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/activationCodes/$(request.resource.data.codeId)).data.usedByEmail == request.auth.token.email;
+      allow update: if false;
+      allow delete: if isNotificationAdmin();
+    }
+
     match /maktabiUsers/{userId}/sync/{documentId} {
       allow read, write: if request.auth != null
         && request.auth.uid == userId
+        && hasMaktabiLicense()
         && documentId == "state";
     }
 

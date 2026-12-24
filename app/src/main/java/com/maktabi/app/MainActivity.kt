@@ -89,6 +89,7 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import java.io.File
 import java.io.FileInputStream
+import java.security.SecureRandom
 import java.text.Normalizer
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -414,6 +415,7 @@ class MainActivity : Activity() {
     private var lawManagementMode = false
     private var activeLawResults: LinearLayout? = null
     private var currentPage = "dashboard"
+    private val activationCodeRandom = SecureRandom()
     private var dashboardScrollY = 0
     private var cachedTopBackgroundOverlay: Bitmap? = null
     private val topBackgroundPickRequestCode = 804
@@ -538,16 +540,20 @@ class MainActivity : Activity() {
         applyTextScale()
         PDFBoxResourceLoader.init(applicationContext)
         loadLocalData()
-        if (handleSharedContent(intent)) {
-            showDashboard()
-        } else if (isUserLoggedIn()) {
-            showDashboard()
+        if (isUserLoggedIn()) {
+            checkAccountActivation { activated, error ->
+                if (activated) {
+                    if (!handleSharedContent(intent)) showDashboard()
+                    startFirestoreAccountSync()
+                    syncNotificationOptInFromSystemPermission()
+                } else {
+                    showActivationPage(error)
+                }
+            }
+        } else if (handleSharedContent(intent)) {
+            showWelcome()
         } else {
             showWelcome()
-        }
-        if (isUserLoggedIn()) {
-            startFirestoreAccountSync()
-            syncNotificationOptInFromSystemPermission()
         }
     }
 
@@ -2085,6 +2091,7 @@ class MainActivity : Activity() {
         when (currentPage) {
             "dashboard" -> showDashboard()
             "notifications" -> showNotificationsPage(false)
+            "activation_codes" -> showActivationCodesPage(false)
             "dossiers" -> showDossiersPage(false)
             "archive" -> showDossiersPage(true)
             "updates" -> showUpdatesPage()
@@ -2199,10 +2206,17 @@ class MainActivity : Activity() {
                                 authAccount.edit().putString("email", emailText).remove("password").putBoolean("remember", remember.isChecked).apply()
                                 useUserAccount(emailText)
                                 loadLocalData()
-                                startFirestoreAccountSync()
-                                showTransientMessage("Connexion réussie", "تم تسجيل الدخول بنجاح")
-                                requestAppPermissions()
-                                animateWelcomeExit(root, logo, welcomeForm)
+                                checkAccountActivation { activated, error ->
+                                    if (activated) {
+                                        startFirestoreAccountSync()
+                                        syncNotificationOptInFromSystemPermission()
+                                        showTransientMessage("Connexion réussie", "تم تسجيل الدخول بنجاح")
+                                        requestAppPermissions()
+                                        animateWelcomeExit(root, logo, welcomeForm)
+                                    } else {
+                                        showActivationPage(error)
+                                    }
+                                }
                             }
                             .addOnFailureListener { error ->
                                 forgot.visibility = View.VISIBLE
@@ -2391,10 +2405,17 @@ class MainActivity : Activity() {
                                 val selectedGender = if ((genderGroup.getChildAt(1) as RadioButton).isChecked) "Femme" else "Homme"
                                 account.edit().putString("first", first.text.toString()).putString("last", last.text.toString()).putString("phone", phone.text.toString()).putString("email", registeredEmail).putString("gender", selectedGender).apply()
                                 loadLocalData()
-                                startFirestoreAccountSync()
-                                showTransientMessage("Inscription réussie", "تم التسجيل بنجاح")
-                                requestAppPermissions()
-                                showDashboard()
+                                checkAccountActivation { activated, error ->
+                                    if (activated) {
+                                        startFirestoreAccountSync()
+                                        syncNotificationOptInFromSystemPermission()
+                                        showTransientMessage("Inscription réussie", "تم التسجيل بنجاح")
+                                        requestAppPermissions()
+                                        showDashboard()
+                                    } else {
+                                        showActivationPage(error)
+                                    }
+                                }
                             }
                             .addOnFailureListener { error -> showFirebaseAuthError(error) }
                     }
@@ -3331,6 +3352,7 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
+        if (currentPage == "activation") return
         if (currentPage == "dashboard") {
             val now = System.currentTimeMillis()
             if (now - lastBackPressAt < 2000) {
@@ -3408,8 +3430,13 @@ class MainActivity : Activity() {
         pageTransitionDirection = -1
         currentPage = pageHistory.removeAt(pageHistory.lastIndex)
         when (currentPage) {
+            "activation" -> {
+                showActivationPage()
+                return
+            }
             "welcome" -> showWelcome()
             "register" -> showRegistration()
+            "activation_codes" -> showActivationCodesPage(false)
             "dossiers" -> showDossiersPage(false)
             "archive" -> showDossiersPage(true)
             "updates" -> showUpdatesPage(false)
@@ -3817,6 +3844,286 @@ class MainActivity : Activity() {
             }
         }
         setContentView(pageWithHeader(ScrollView(this).apply { addView(content) }))
+    }
+
+    private fun isActivationAdmin(): Boolean =
+        firebaseAuth.currentUser?.email.equals(notificationAdminEmail, ignoreCase = true)
+
+    private fun checkAccountActivation(onResult: (Boolean, Exception?) -> Unit) {
+        val user = firebaseAuth.currentUser
+        if (user == null) {
+            onResult(false, null)
+            return
+        }
+        if (isActivationAdmin()) {
+            onResult(true, null)
+            return
+        }
+        firestore.collection("maktabiLicenses").document(user.uid).get()
+            .addOnSuccessListener { license ->
+                onResult(
+                    license.getString("uid") == user.uid &&
+                        license.getString("email").equals(user.email, ignoreCase = true),
+                    null
+                )
+            }
+            .addOnFailureListener { error ->
+                android.util.Log.e("MaktabiActivation", "Could not verify account activation.", error)
+                onResult(false, error)
+            }
+    }
+
+    private fun showActivationPage(error: Exception? = null) {
+        currentPage = "activation"
+        pageHistory.clear()
+        val codeInput = styleInput(EditText(this).apply {
+            hint = languageText("Code d'activation", "رمز التفعيل")
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setSingleLine(true)
+        })
+        val message = bilingualLabel(
+            if (error == null) {
+                "Saisissez le code à usage unique fourni par l'administrateur pour activer ce compte."
+            } else {
+                "Vérification impossible. Vérifiez votre connexion Internet puis réessayez."
+            },
+            if (error == null) {
+                "أدخل رمز التفعيل لمرة واحدة الذي قدمه المسؤول لتفعيل هذا الحساب."
+            } else {
+                "تعذر التحقق. تحقق من اتصال الإنترنت ثم أعد المحاولة."
+            },
+            15,
+            if (error == null) muted else Color.rgb(183, 55, 55),
+            false
+        )
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(32))
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.maktabi_logo)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }, LinearLayout.LayoutParams(dp(140), dp(90)))
+            addView(sectionTitle("Activation du compte", "تفعيل الحساب"), marginParams(0, 16, 0, 10))
+            addView(message, marginParams(0, 0, 0, 18))
+            addView(codeInput, marginParams(0, 0, 0, 12))
+            lateinit var activateButton: Button
+            activateButton = actionButton(languageText("Activer", "تفعيل")) {
+                val user = firebaseAuth.currentUser
+                if (user == null) {
+                    showWelcome()
+                    return@actionButton
+                }
+                val code = codeInput.text.toString()
+                    .uppercase(Locale.ROOT)
+                    .filter { it.isLetterOrDigit() }
+                if (!code.matches(Regex("[A-F0-9]{32}"))) {
+                    showTransientMessage(
+                        "Saisissez un code d'activation valide.",
+                        "أدخل رمز تفعيل صالحاً.",
+                        success = false
+                    )
+                    return@actionButton
+                }
+                activateButton.isEnabled = false
+                val codeReference = firestore.collection("activationCodes").document(code)
+                val licenseReference = firestore.collection("maktabiLicenses").document(user.uid)
+                firestore.runTransaction { transaction ->
+                    val codeDocument = transaction.get(codeReference)
+                    val licenseDocument = transaction.get(licenseReference)
+                    if (licenseDocument.exists()) {
+                        throw IllegalStateException("This account is already activated.")
+                    }
+                    if (!codeDocument.exists() || codeDocument.getString("status") != "available") {
+                        throw IllegalArgumentException("This code is invalid or has already been used.")
+                    }
+                    transaction.update(
+                        codeReference,
+                        mapOf(
+                            "status" to "used",
+                            "usedBy" to user.uid,
+                            "usedByEmail" to user.email.orEmpty(),
+                            "usedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    transaction.set(
+                        licenseReference,
+                        mapOf(
+                            "uid" to user.uid,
+                            "email" to user.email.orEmpty(),
+                            "codeId" to code,
+                            "activatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    null
+                }.addOnSuccessListener {
+                    startFirestoreAccountSync()
+                    syncNotificationOptInFromSystemPermission()
+                    showTransientMessage("Compte activé", "تم تفعيل الحساب", success = true)
+                    showDashboard()
+                }.addOnFailureListener { activationError ->
+                    android.util.Log.w("MaktabiActivation", "Code activation failed.", activationError)
+                    activateButton.isEnabled = true
+                    showTransientMessage(
+                        if (activationError is IllegalArgumentException) {
+                            "Ce code est invalide ou a déjà été utilisé."
+                        } else if (activationError is IllegalStateException) {
+                            "Ce compte est déjà activé."
+                        } else {
+                            "Impossible d'activer le compte. Vérifiez votre connexion et réessayez."
+                        },
+                        if (activationError is IllegalArgumentException) {
+                            "الرمز غير صالح أو سبق استخدامه."
+                        } else if (activationError is IllegalStateException) {
+                            "هذا الحساب مفعل بالفعل."
+                        } else {
+                            "تعذر تفعيل الحساب. تحقق من اتصال الإنترنت ثم أعد المحاولة."
+                        },
+                        success = false
+                    )
+                }
+            }
+            addView(activateButton, LinearLayout.LayoutParams(-1, dp(52)))
+            addView(actionButton(languageText("Vérifier mon activation", "التحقق من التفعيل")) {
+                checkAccountActivation { activated, verificationError ->
+                    if (activated) {
+                        startFirestoreAccountSync()
+                        syncNotificationOptInFromSystemPermission()
+                        showDashboard()
+                    } else {
+                        showActivationPage(verificationError)
+                    }
+                }
+            }, marginParams(0, 10, 0, 0))
+            if (isActivationAdmin()) {
+                addView(actionButton(languageText("Gérer les codes", "إدارة الرموز")) {
+                    showActivationCodesPage()
+                }, marginParams(0, 10, 0, 0))
+            }
+            addView(actionButton(languageText("Se déconnecter", "تسجيل الخروج")) {
+                firebaseAuth.signOut()
+                authAccount.edit().remove("password").apply()
+                useAuthAccount()
+                showWelcome()
+            }, marginParams(0, 10, 0, 0))
+        }
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        })
+    }
+
+    private fun showActivationCodesPage(addToHistory: Boolean = true) {
+        if (!isActivationAdmin()) {
+            showDashboard()
+            return
+        }
+        if (addToHistory && currentPage != "activation_codes") pageHistory.add(currentPage)
+        currentPage = "activation_codes"
+        val content = pageContent("Codes d'activation", "رموز التفعيل")
+        val codeList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(
+            bilingualLabel(
+                "Chaque code ne peut activer qu'un seul compte. Copiez-le et transmettez-le à son utilisateur.",
+                "يمكن لكل رمز تفعيل حساب واحد فقط. انسخه وأرسله إلى المستخدم.",
+                14,
+                muted,
+                false
+            ),
+            marginParams(0, 0, 0, 14)
+        )
+        content.addView(actionButton(languageText("Générer un code", "إنشاء رمز")) {
+            val bytes = ByteArray(16).also(activationCodeRandom::nextBytes)
+            val code = bytes.joinToString("") { "%02X".format(it.toInt() and 0xff) }
+            val adminEmail = firebaseAuth.currentUser?.email.orEmpty()
+            firestore.collection("activationCodes").document(code)
+                .set(
+                    mapOf(
+                        "status" to "available",
+                        "createdBy" to adminEmail,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .addOnSuccessListener {
+                    val codeView = TextView(this).apply {
+                        text = code
+                        textSize = 20f
+                        gravity = Gravity.CENTER
+                        setTextColor(ink)
+                        setPadding(dp(12), dp(16), dp(12), dp(16))
+                        setTextIsSelectable(true)
+                    }
+                    PopupDialogBuilder(this)
+                        .setTitle(languageText("Nouveau code à usage unique", "رمز جديد لمرة واحدة"))
+                        .setMessage(languageText(
+                            "Transmettez ce code à une seule personne. Il ne pourra plus être utilisé après activation.",
+                            "أرسل هذا الرمز لشخص واحد فقط. لن يمكن استخدامه مجدداً بعد التفعيل."
+                        ))
+                        .setView(codeView)
+                        .setPositiveButton(languageText("Copier", "نسخ")) { _, _ ->
+                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Maktabi activation code", code))
+                            showTransientMessage("Code copié", "تم نسخ الرمز", success = true)
+                        }
+                        .setNegativeButton(languageText("Fermer", "إغلاق"), null)
+                        .show()
+                    loadActivationCodes(codeList)
+                }
+                .addOnFailureListener { error ->
+                    android.util.Log.e("MaktabiActivation", "Could not create activation code.", error)
+                    showTransientMessage(
+                        "Impossible de créer le code: ${error.localizedMessage ?: "erreur inconnue"}",
+                        "تعذر إنشاء الرمز: ${error.localizedMessage ?: "خطأ غير معروف"}",
+                        success = false
+                    )
+                }
+        }, marginParams(0, 0, 0, 16))
+        content.addView(codeList)
+        loadActivationCodes(codeList)
+        setContentView(pageWithHeader(ScrollView(this).apply { addView(content) }))
+    }
+
+    private fun loadActivationCodes(container: LinearLayout) {
+        if (!isActivationAdmin()) return
+        container.removeAllViews()
+        firestore.collection("activationCodes")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
+            .get()
+            .addOnSuccessListener { result ->
+                if (result.isEmpty) {
+                    container.addView(bilingualLabel("Aucun code créé", "لم يتم إنشاء أي رمز", 15, muted, false))
+                } else {
+                    result.documents.forEach { document ->
+                        val status = document.getString("status").orEmpty()
+                        val details = if (status == "used") {
+                            "${document.getString("usedByEmail").orEmpty()} · ${document.id}"
+                        } else {
+                            document.id
+                        }
+                        container.addView(LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(14), dp(12), dp(14), dp(12))
+                            background = roundedSurface(if (status == "used") popupGreen else inputGreen)
+                            addView(label(
+                                if (status == "used") languageText("Utilisé", "مستخدم") else languageText("Disponible", "متاح"),
+                                14,
+                                if (status == "used") muted else ink,
+                                true
+                            ))
+                            addView(label(details, 13, ink, false), marginParams(0, 4, 0, 0))
+                        }, marginParams(0, 0, 0, 8))
+                    }
+                }
+            }
+            .addOnFailureListener { error ->
+                android.util.Log.e("MaktabiActivation", "Could not load activation codes.", error)
+                showTransientMessage(
+                    "Impossible de charger les codes: ${error.localizedMessage ?: "erreur inconnue"}",
+                    "تعذر تحميل الرموز: ${error.localizedMessage ?: "خطأ غير معروف"}",
+                    success = false
+                )
+            }
     }
 
     private fun showNotificationDetails(notification: InAppNotification) {
@@ -16690,6 +16997,15 @@ class MainActivity : Activity() {
             languageText("Paramètres", "إعدادات"),
             languageText("A propos", "حول التطبيق")
         )
+        if (isActivationAdmin()) {
+            drawer.addView(drawerItem(
+                languageText("Codes d'activation", "رموز التفعيل"),
+                currentPage == "activation_codes"
+            ) {
+                closeDrawer()
+                root.postDelayed({ showActivationCodesPage() }, 220)
+            })
+        }
         menuItems.forEachIndexed { index, item ->
             val selectedPage = when (index) {
                 0 -> "dashboard"
