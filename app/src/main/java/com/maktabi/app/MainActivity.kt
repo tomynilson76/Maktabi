@@ -416,6 +416,9 @@ class MainActivity : Activity() {
     private var activeLawResults: LinearLayout? = null
     private var currentPage = "dashboard"
     private val activationCodeRandom = SecureRandom()
+    private var hasFullAccess = false
+    private var refreshingAccountAccess = false
+    private val activationAllowedActions = java.util.WeakHashMap<View, Boolean>()
     private var dashboardScrollY = 0
     private var cachedTopBackgroundOverlay: Bitmap? = null
     private val topBackgroundPickRequestCode = 804
@@ -541,14 +544,8 @@ class MainActivity : Activity() {
         PDFBoxResourceLoader.init(applicationContext)
         loadLocalData()
         if (isUserLoggedIn()) {
-            checkAccountActivation { activated, error ->
-                if (activated) {
-                    if (!handleSharedContent(intent)) showDashboard()
-                    startFirestoreAccountSync()
-                    syncNotificationOptInFromSystemPermission()
-                } else {
-                    showActivationPage(error)
-                }
+            refreshAccountAccess {
+                if (!handleSharedContent(intent)) showDashboard()
             }
         } else if (handleSharedContent(intent)) {
             showWelcome()
@@ -560,7 +557,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         hasResumedOnce = true
-        if (isUserLoggedIn() && scheduledNotificationAlarmIds.isNotEmpty()) {
+        if (currentPage == "email_verification" && isUserLoggedIn() && !refreshingAccountAccess) {
+            refreshAccountAccess { showDashboard() }
+        }
+        if (hasFullAccess && isUserLoggedIn() && scheduledNotificationAlarmIds.isNotEmpty()) {
             requestNotificationPermissionIfNeeded()
             if (!notificationPermissionRequestPending) {
                 val exactAlarmsAllowed = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
@@ -574,7 +574,7 @@ class MainActivity : Activity() {
                     ensureExactAlarmAccess()
                 }
             }
-            if (isUserLoggedIn()) syncNotificationOptInFromSystemPermission()
+            if (hasFullAccess && isUserLoggedIn()) syncNotificationOptInFromSystemPermission()
         }
         if (!isUserLoggedIn() && currentPage != "welcome" && currentPage != "register") {
             stopFirestoreAccountSync()
@@ -767,6 +767,16 @@ class MainActivity : Activity() {
     }
 
     override fun setContentView(view: View) {
+        if (isUserLoggedIn() &&
+            !hasFullAccess &&
+            currentPage !in setOf("dashboard", "profile", "activation", "email_verification", "welcome", "register")
+        ) {
+            currentPage = "dashboard"
+            pageHistory.clear()
+            showDashboard()
+            showActivationRequiredDialog()
+            return
+        }
         // Draw the theme wallpaper fixed behind everything (edge-to-edge, never scrolls)
         runCatching {
             val bg = getBackgroundDrawableForCurrentTheme()
@@ -1146,6 +1156,10 @@ class MainActivity : Activity() {
     }
 
     private fun synchronizeAccountNow() {
+        if (!hasFullAccess) {
+            showActivationRequiredDialog()
+            return
+        }
         if (!isUserLoggedIn()) {
             showTransientMessage(
                 "Connectez-vous pour synchroniser vos appareils.",
@@ -2206,16 +2220,10 @@ class MainActivity : Activity() {
                                 authAccount.edit().putString("email", emailText).remove("password").putBoolean("remember", remember.isChecked).apply()
                                 useUserAccount(emailText)
                                 loadLocalData()
-                                checkAccountActivation { activated, error ->
-                                    if (activated) {
-                                        startFirestoreAccountSync()
-                                        syncNotificationOptInFromSystemPermission()
-                                        showTransientMessage("Connexion réussie", "تم تسجيل الدخول بنجاح")
-                                        requestAppPermissions()
-                                        animateWelcomeExit(root, logo, welcomeForm)
-                                    } else {
-                                        showActivationPage(error)
-                                    }
+                                refreshAccountAccess {
+                                    showTransientMessage("Connexion réussie", "تم تسجيل الدخول بنجاح")
+                                    requestAppPermissions()
+                                    animateWelcomeExit(root, logo, welcomeForm)
                                 }
                             }
                             .addOnFailureListener { error ->
@@ -2282,7 +2290,10 @@ class MainActivity : Activity() {
 
     private fun showFirebaseAuthError(error: Exception) {
         val message = when (error) {
-            is FirebaseAuthWeakPasswordException -> languageText("Le mot de passe doit contenir au moins 6 caractères.", "يجب أن تتكون كلمة المرور من 6 أحرف على الأقل.")
+            is FirebaseAuthWeakPasswordException -> languageText(
+                "Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule, un chiffre et un symbole.",
+                "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل، وتشمل حرفاً كبيراً وحرفاً صغيراً ورقماً ورمزاً."
+            )
             is FirebaseAuthUserCollisionException -> languageText("Cette adresse email est déjà utilisée.", "هذا البريد الإلكتروني مستخدم بالفعل.")
             is FirebaseAuthInvalidCredentialsException -> languageText("Email ou mot de passe incorrect.", "البريد الإلكتروني أو كلمة المرور غير صحيحة.")
             else -> error.localizedMessage?.takeIf { it.isNotBlank() }
@@ -2384,6 +2395,13 @@ class MainActivity : Activity() {
             addView(authInput(phone), marginParams(0, 4, 0, 0))
             addView(authInput(email), marginParams(0, 6, 0, 0))
             addView(credentialInputRow(authInput(password), isPassword = true), marginParams(0, 6, 0, 0))
+            addView(bilingualLabel(
+                "8 caractères minimum, avec une majuscule, une minuscule, un chiffre et un symbole.",
+                "8 أحرف على الأقل، مع حرف كبير وحرف صغير ورقم ورمز.",
+                12,
+                muted,
+                false
+            ), marginParams(0, 4, 0, 0))
             addView(credentialInputRow(authInput(confirm), isPassword = true), marginParams(0, 6, 0, 0))
             addView(Button(this@MainActivity).apply {
                 text = languageText("S'inscrire", "تسجيل")
@@ -2397,6 +2415,10 @@ class MainActivity : Activity() {
                     val registeredEmail = email.text.toString().trim()
                     when {
                         !validEmail(registeredEmail) -> showTransientMessage("Email incorrect", "البريد الإلكتروني خاطئ")
+                        !RegistrationPasswordRules.isValid(password.text.toString()) -> showTransientMessage(
+                            "Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule, un chiffre et un symbole.",
+                            "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل، وتشمل حرفاً كبيراً وحرفاً صغيراً ورقماً ورمزاً."
+                        )
                         password.text.isBlank() || password.text.toString() != confirm.text.toString() -> showTransientMessage("Mots de passe incorrects", "كلمتا المرور غير متطابقتين")
                         else -> firebaseAuth.createUserWithEmailAndPassword(registeredEmail, password.text.toString())
                             .addOnSuccessListener {
@@ -2405,17 +2427,19 @@ class MainActivity : Activity() {
                                 val selectedGender = if ((genderGroup.getChildAt(1) as RadioButton).isChecked) "Femme" else "Homme"
                                 account.edit().putString("first", first.text.toString()).putString("last", last.text.toString()).putString("phone", phone.text.toString()).putString("email", registeredEmail).putString("gender", selectedGender).apply()
                                 loadLocalData()
-                                checkAccountActivation { activated, error ->
-                                    if (activated) {
-                                        startFirestoreAccountSync()
-                                        syncNotificationOptInFromSystemPermission()
-                                        showTransientMessage("Inscription réussie", "تم التسجيل بنجاح")
-                                        requestAppPermissions()
-                                        showDashboard()
-                                    } else {
-                                        showActivationPage(error)
+                                firebaseAuth.currentUser?.sendEmailVerification()
+                                    ?.addOnSuccessListener {
+                                        showEmailVerificationPage()
                                     }
-                                }
+                                    ?.addOnFailureListener { error ->
+                                        android.util.Log.e("MaktabiAuth", "Could not send verification email.", error)
+                                        showEmailVerificationPage(error)
+                                    }
+                                    ?: run {
+                                        showEmailVerificationPage(
+                                            IllegalStateException("The newly registered account is unavailable.")
+                                        )
+                                    }
                             }
                             .addOnFailureListener { error -> showFirebaseAuthError(error) }
                     }
@@ -3352,7 +3376,11 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (currentPage == "activation") return
+        if (currentPage == "email_verification") return
+        if (currentPage == "activation") {
+            showDashboard()
+            return
+        }
         if (currentPage == "dashboard") {
             val now = System.currentTimeMillis()
             if (now - lastBackPressAt < 2000) {
@@ -3430,10 +3458,7 @@ class MainActivity : Activity() {
         pageTransitionDirection = -1
         currentPage = pageHistory.removeAt(pageHistory.lastIndex)
         when (currentPage) {
-            "activation" -> {
-                showActivationPage()
-                return
-            }
+            "activation" -> showDashboard()
             "welcome" -> showWelcome()
             "register" -> showRegistration()
             "activation_codes" -> showActivationCodesPage(false)
@@ -3849,25 +3874,156 @@ class MainActivity : Activity() {
     private fun isActivationAdmin(): Boolean =
         firebaseAuth.currentUser?.email.equals(notificationAdminEmail, ignoreCase = true)
 
+    private fun refreshAccountAccess(onReady: () -> Unit) {
+        val user = firebaseAuth.currentUser
+        if (user == null || refreshingAccountAccess) return
+        refreshingAccountAccess = true
+        user.reload()
+            .addOnSuccessListener {
+                refreshingAccountAccess = false
+                val currentUser = firebaseAuth.currentUser
+                if (currentUser?.isEmailVerified != true) {
+                    hasFullAccess = false
+                    showEmailVerificationPage()
+                    return@addOnSuccessListener
+                }
+                checkAccountActivation { activated, error ->
+                    hasFullAccess = activated
+                    if (activated) {
+                        startFirestoreAccountSync()
+                        syncNotificationOptInFromSystemPermission()
+                    }
+                    onReady()
+                    if (error != null) {
+                        showTransientMessage(
+                            "Vérification de l'activation impossible: ${error.localizedMessage ?: "erreur réseau"}",
+                            "تعذر التحقق من التفعيل: ${error.localizedMessage ?: "خطأ في الاتصال"}",
+                            success = false
+                        )
+                    }
+                }
+            }
+            .addOnFailureListener { error ->
+                refreshingAccountAccess = false
+                hasFullAccess = false
+                android.util.Log.e("MaktabiAuth", "Could not refresh account email verification.", error)
+                showEmailVerificationPage(error)
+            }
+    }
+
+    private fun showEmailVerificationPage(error: Exception? = null) {
+        currentPage = "email_verification"
+        pageHistory.clear()
+        val email = firebaseAuth.currentUser?.email.orEmpty()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(28), dp(24), dp(28))
+            addView(ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.maktabi_logo)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }, LinearLayout.LayoutParams(dp(140), dp(90)))
+            addView(sectionTitle("Vérifiez votre adresse email", "تحقق من بريدك الإلكتروني"), marginParams(0, 16, 0, 12))
+            addView(bilingualLabel(
+                if (error == null) {
+                    "Un lien de confirmation a été envoyé à $email. Ouvrez-le pour confirmer que cette adresse vous appartient, puis revenez ici."
+                } else {
+                    "Impossible d'envoyer ou de vérifier le lien. Vérifiez votre connexion, puis réessayez."
+                },
+                if (error == null) {
+                    "أرسلنا رابط تأكيد إلى $email. افتحه لتأكيد ملكية البريد، ثم عُد إلى هنا."
+                } else {
+                    "تعذر إرسال رابط التأكيد أو التحقق منه. تحقق من اتصال الإنترنت ثم أعد المحاولة."
+                },
+                15,
+                if (error == null) muted else Color.rgb(183, 55, 55),
+                false
+            ), marginParams(0, 0, 0, 18))
+            addView(actionButton(languageText("J'ai confirmé mon adresse", "لقد أكدت بريدي الإلكتروني")) {
+                refreshAccountAccess { showDashboard() }
+            }, marginParams(0, 0, 0, 10))
+            lateinit var resendButton: Button
+            resendButton = actionButton(languageText("Renvoyer le lien", "إعادة إرسال الرابط")) {
+                val user = firebaseAuth.currentUser
+                if (user == null) {
+                    showWelcome()
+                } else {
+                    resendButton.isEnabled = false
+                    user.sendEmailVerification()
+                        .addOnSuccessListener {
+                            resendButton.isEnabled = true
+                            showTransientMessage(
+                                "Lien de confirmation envoyé à ${user.email}.",
+                                "تم إرسال رابط التأكيد إلى ${user.email}.",
+                                success = true
+                            )
+                        }
+                        .addOnFailureListener { sendError ->
+                            resendButton.isEnabled = true
+                            android.util.Log.e("MaktabiAuth", "Could not resend verification email.", sendError)
+                            showTransientMessage(
+                                "Impossible d'envoyer le lien: ${sendError.localizedMessage ?: "erreur inconnue"}",
+                                "تعذر إرسال الرابط: ${sendError.localizedMessage ?: "خطأ غير معروف"}",
+                                success = false
+                            )
+                        }
+                }
+            }
+            addView(resendButton, marginParams(0, 0, 0, 10))
+            addView(actionButton(languageText("Se déconnecter", "تسجيل الخروج")) {
+                firebaseAuth.signOut()
+                hasFullAccess = false
+                useAuthAccount()
+                showWelcome()
+            })
+        }
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        })
+    }
+
+    private fun showActivationRequiredDialog() {
+        if (hasFullAccess || !isUserLoggedIn()) return
+        PopupDialogBuilder(this)
+            .setTitle(languageText("Activation requise", "التفعيل مطلوب"))
+            .setMessage(languageText(
+                "Vous devez activer votre compte pour accéder à toutes les fonctionnalités de l'application MAKTABI.",
+                "يجب تفعيل حسابك للوصول إلى جميع ميزات تطبيق MAKTABI."
+            ))
+            .setNegativeButton(languageText("Plus tard", "لاحقاً"), null)
+            .setPositiveButton(languageText("Saisir le code", "إدخال الرمز")) { _, _ ->
+                showActivationPage()
+            }
+            .show()
+    }
+
     private fun checkAccountActivation(onResult: (Boolean, Exception?) -> Unit) {
         val user = firebaseAuth.currentUser
         if (user == null) {
+            hasFullAccess = false
             onResult(false, null)
             return
         }
         if (isActivationAdmin()) {
+            hasFullAccess = true
             onResult(true, null)
+            return
+        }
+        if (!user.isEmailVerified) {
+            hasFullAccess = false
+            onResult(false, null)
             return
         }
         firestore.collection("maktabiLicenses").document(user.uid).get()
             .addOnSuccessListener { license ->
-                onResult(
-                    license.getString("uid") == user.uid &&
-                        license.getString("email").equals(user.email, ignoreCase = true),
-                    null
-                )
+                val activated = license.getString("uid") == user.uid &&
+                    license.getString("email").equals(user.email, ignoreCase = true)
+                hasFullAccess = activated
+                onResult(activated, null)
             }
             .addOnFailureListener { error ->
+                hasFullAccess = false
                 android.util.Log.e("MaktabiActivation", "Could not verify account activation.", error)
                 onResult(false, error)
             }
@@ -3957,6 +4113,7 @@ class MainActivity : Activity() {
                     )
                     null
                 }.addOnSuccessListener {
+                    hasFullAccess = true
                     startFirestoreAccountSync()
                     syncNotificationOptInFromSystemPermission()
                     showTransientMessage("Compte activé", "تم تفعيل الحساب", success = true)
@@ -3984,16 +4141,11 @@ class MainActivity : Activity() {
                 }
             }
             addView(activateButton, LinearLayout.LayoutParams(-1, dp(52)))
+            addView(actionButton(languageText("Retour au tableau de bord", "العودة إلى الرئيسية")) {
+                showDashboard()
+            }, marginParams(0, 10, 0, 0))
             addView(actionButton(languageText("Vérifier mon activation", "التحقق من التفعيل")) {
-                checkAccountActivation { activated, verificationError ->
-                    if (activated) {
-                        startFirestoreAccountSync()
-                        syncNotificationOptInFromSystemPermission()
-                        showDashboard()
-                    } else {
-                        showActivationPage(verificationError)
-                    }
-                }
+                refreshAccountAccess { showDashboard() }
             }, marginParams(0, 10, 0, 0))
             if (isActivationAdmin()) {
                 addView(actionButton(languageText("Gérer les codes", "إدارة الرموز")) {
@@ -4002,6 +4154,7 @@ class MainActivity : Activity() {
             }
             addView(actionButton(languageText("Se déconnecter", "تسجيل الخروج")) {
                 firebaseAuth.signOut()
+                hasFullAccess = false
                 authAccount.edit().remove("password").apply()
                 useAuthAccount()
                 showWelcome()
@@ -5119,7 +5272,9 @@ class MainActivity : Activity() {
 
         val roleOptions = listOf(
             "Demandeur après renvoi    مرجع",
-            "Défendeur après renvoi    مرجع ضده"
+            "Défendeur après renvoi    مرجع ضده",
+            "Requérant    ملتمس",
+            "Défendeur à la requête    ملتمس ضده"
         )
         fun defaultRole(previous: String, isClient: Boolean): String {
             val priorReturnRole = previous.split(":", limit = 3)
@@ -5128,6 +5283,8 @@ class MainActivity : Activity() {
             if (priorReturnRole == "referrer") return roleOptions[0]
             if (priorReturnRole == "referrer-respondent") return roleOptions[1]
             val normalized = normalizeJurisdiction(previous)
+            if (normalized.contains("ملتمس ضده")) return roleOptions[3]
+            if (normalized.contains("ملتمس")) return roleOptions[2]
             val isRespondent = listOf(
                 "respondent", "repondant", "intime", "defendeur", "مستأنف ضده", "مطعون ضده",
                 "مدعى عليه", "معارض ضده"
@@ -5184,14 +5341,14 @@ class MainActivity : Activity() {
                     ?: languageText("Not recorded", "غير مسجل")
                 addView(label(name, 16, ink, true), marginParams(0, 10, 0, 2))
                 addView(label(
-                    languageText("Previous position: $previous", "المنصب السابق: $previous"),
+                    languageText("Previous position: $previous", "المركز السابق: $previous"),
                     14,
                     muted,
                     false
                 ), marginParams(0, 0, 0, 2))
                 addView(dropdownField(
                     "New position",
-                    "المنصب الجديد",
+                    "المركز الجديد",
                     roleOptions,
                     selection.role
                 ) { selected -> selection.role = roleOptions[selected] })
@@ -5257,8 +5414,14 @@ class MainActivity : Activity() {
                     toast(languageText("Choisissez une date d'audience à venir", "اختر تاريخ جلسة قادمة"))
                     return@setOnClickListener
                 }
-                fun storedReturnPosition(selection: ReturnRoleSelection): String =
-                    "return:${if (selection.role == roleOptions[0]) "referrer" else "referrer-respondent"}:${selection.previous}"
+                fun storedReturnPosition(selection: ReturnRoleSelection): String {
+                    val role = when (selection.role) {
+                        roleOptions[0] -> "referrer"
+                        roleOptions[1] -> "referrer-respondent"
+                        else -> selection.role
+                    }
+                    return "return:$role:${selection.previous}"
+                }
 
                 val originalDeliberation = deliberationUpdate(currentSource)
                 val returnedCase = currentSource.copy(
@@ -8179,7 +8342,17 @@ class MainActivity : Activity() {
             ?: assetName?.let { exactThemeAsset(it) }
             ?: roundedSurface(if (maktabiDarkMode) darkModeButtonGreen else bottomGreen)
         elevation = dp(2).toFloat()
-        setOnClickListener { action() }
+        setOnClickListener {
+            if (isUserLoggedIn() &&
+                !hasFullAccess &&
+                currentPage == "dashboard" &&
+                activationAllowedActions[this] != true
+            ) {
+                showActivationRequiredDialog()
+            } else {
+                action()
+            }
+        }
     }
 
     private fun greenImageButton(text: String, action: () -> Unit): View = FrameLayout(this).apply {
@@ -9202,14 +9375,14 @@ class MainActivity : Activity() {
             val role = when (returnPosition[1]) {
                 "referrer" -> languageText("Demandeur après renvoi", "مرجع")
                 "referrer-respondent" -> languageText("Défendeur après renvoi", "مرجع ضده")
-                else -> returnPosition[1]
+                else -> displayChoice(returnPosition[1])
             }
             val previousPosition = returnPosition[2].takeIf { it.isNotBlank() }
                 ?.let(::displayCasePosition)
                 ?: languageText("Not recorded", "غير مسجل")
             return languageText(
                 "$role (previous position: $previousPosition)",
-                "$role (المنصب السابق: $previousPosition)"
+                "$role (المركز السابق: $previousPosition)"
             )
         }
         return when (value.trim()) {
@@ -9571,15 +9744,21 @@ class MainActivity : Activity() {
 
     private fun positionField(complaint: Boolean): Pair<View, AutoCompleteTextView> {
         val options = if (complaint) {
-            listOf("Plaignant    شاكي", "Mis en cause    مشتكى منه")
+            listOf(
+                "Plaignant    شاكي",
+                "Mis en cause    مشتكى منه",
+                "Requérant    ملتمس",
+                "Défendeur à la requête    ملتمس ضده"
+            )
         } else {
             listOf(
                 "Accusé    متهم", "Partie civile    ضحية", "Demandeur    مدعي", "Défendeur    مدعى عليه",
                 "Appelant    مستأنف", "Intimé    مستأنف عليه", "Opposant    معارض", "Défendeur à l'opposition    معارض ضده",
-                "Demandeur après renvoi    مرجع", "Défendeur après renvoi    مرجع ضده", "Demandeur au pourvoi    طاعن", "Défendeur au pourvoi    مطعون ضده"
+                "Demandeur après renvoi    مرجع", "Défendeur après renvoi    مرجع ضده", "Demandeur au pourvoi    طاعن", "Défendeur au pourvoi    مطعون ضده",
+                "Requérant    ملتمس", "Défendeur à la requête    ملتمس ضده"
             )
         }
-        val field = dropdownField("Position", "المنصب", options) { }
+        val field = dropdownField("Position", "المركز", options) { }
         return field to ((field as LinearLayout).getChildAt(1) as AutoCompleteTextView)
     }
 
@@ -12870,12 +13049,15 @@ class MainActivity : Activity() {
         fun settingsButton(assetName: String, text: String, action: () -> Unit): Button = actionButton(text, action).apply {
             tag = "theme_asset:$assetName"
             background = themeAsset(assetName, "settings") ?: background
+            activationAllowedActions[this] = true
         }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
-            addView(settingsButton("button_settings_export", languageText("Exporter les données", "تصدير البيانات")) { exportBackup() }, marginParams(0, 0, 0, 8))
-            addView(settingsButton("button_settings_import", languageText("Importer les données", "استيراد البيانات")) { importBackup() }, marginParams(0, 0, 0, 8))
+            if (hasFullAccess) {
+                addView(settingsButton("button_settings_export", languageText("Exporter les données", "تصدير البيانات")) { exportBackup() }, marginParams(0, 0, 0, 8))
+                addView(settingsButton("button_settings_import", languageText("Importer les données", "استيراد البيانات")) { importBackup() }, marginParams(0, 0, 0, 8))
+            }
             addView(settingsButton("button_settings_text_size", languageText("Taille du texte", "حجم النص")) { showTextSizeSettings() }, marginParams(0, 0, 0, 8))
             addView(settingsButton("button_settings_language", languageText("Langue", "اللغة")) { showLanguageSettings() }, marginParams(0, 0, 0, 8))
             addView(settingsButton("button_settings_language", languageText("Apparence", "المظهر")) {
@@ -16963,7 +17145,7 @@ class MainActivity : Activity() {
         }
         val drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(28), dp(18), dp(18))
+            setPadding(dp(22), dp(28), dp(18), dp(12))
             background = themeAsset("side_menu") ?: roundedSurface(menuGreen)
         }
         lateinit var closeDrawer: () -> Unit
@@ -16986,6 +17168,24 @@ class MainActivity : Activity() {
             addView(label(email, 13, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 10))
         }, LinearLayout.LayoutParams(-1, -2))
         drawer.addView(menuDivider())
+        val menuItemsContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val menuScroll = ScrollView(this).apply {
+            isFillViewport = false
+            clipToPadding = false
+            addView(menuItemsContent)
+        }
+        drawer.addView(menuScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (!hasFullAccess) {
+            menuItemsContent.addView(drawerItem(
+                languageText("Code d'activation", "رموز التفعيل"),
+                currentPage == "activation"
+            ) {
+                closeDrawer()
+                root.postDelayed({ showActivationPage() }, 220)
+            })
+        }
         val menuItems = listOf(
             languageText("Home", "الرئيسية"),
             languageText("Dossiers", "ملفات"),
@@ -16998,7 +17198,7 @@ class MainActivity : Activity() {
             languageText("A propos", "حول التطبيق")
         )
         if (isActivationAdmin()) {
-            drawer.addView(drawerItem(
+            menuItemsContent.addView(drawerItem(
                 languageText("Codes d'activation", "رموز التفعيل"),
                 currentPage == "activation_codes"
             ) {
@@ -17017,8 +17217,12 @@ class MainActivity : Activity() {
                 6 -> "laws"
                 else -> ""
             }
-            drawer.addView(drawerItem(menuItems[index], currentPage == selectedPage) {
+            menuItemsContent.addView(drawerItem(menuItems[index], currentPage == selectedPage) {
                 closeDrawer()
+                if (!hasFullAccess && index !in setOf(0, 7)) {
+                    root.postDelayed({ showActivationRequiredDialog() }, 220)
+                    return@drawerItem
+                }
                 root.postDelayed({
                     when (index) {
                         0 -> showDashboard()
@@ -17034,11 +17238,12 @@ class MainActivity : Activity() {
                 }, 220)
             })
         }
-        drawer.addView(drawerItem(languageText("Fermer Session", "خروج"), false) {
+        menuItemsContent.addView(drawerItem(languageText("Fermer Session", "خروج"), false) {
             closeDrawer()
             root.postDelayed({
                 stopFirestoreAccountSync()
                 firebaseAuth.signOut()
+                hasFullAccess = false
                 authAccount.edit().remove("password").apply()
                 clearNotificationSchedules()
                 useAuthAccount()
@@ -17060,7 +17265,6 @@ class MainActivity : Activity() {
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
             }, LinearLayout.LayoutParams(dp(90), dp(52)))
         }
-        drawer.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) })
         drawer.addView(footer, LinearLayout.LayoutParams(-1, -2))
         root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
         val drawerParams = FrameLayout.LayoutParams(dp(330), -1, Gravity.RIGHT)
