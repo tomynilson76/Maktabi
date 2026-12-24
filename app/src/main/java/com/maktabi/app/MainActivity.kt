@@ -210,7 +210,8 @@ class MainActivity : Activity() {
         val awaitingSchedule: Boolean = false,
         val isAppeal: Boolean = false,
         val wilaya: String = "",
-        val prosecutionAppealDate: String = ""
+        val prosecutionAppealDate: String = "",
+        val appealFilingDate: String = ""
     )
     private data class Expense(val purpose: String, val amount: Long)
     private data class ScheduleInfo(val date: String, val judges: List<String>, val time: String, val room: String)
@@ -634,6 +635,13 @@ class MainActivity : Activity() {
         return drawable
     }
 
+    private fun pickerAssetDrawable(name: String, lightResource: Int): Drawable =
+        if (maktabiDarkMode) {
+            themeAsset(name) ?: requireNotNull(resources.getDrawable(lightResource, theme))
+        } else {
+            requireNotNull(resources.getDrawable(lightResource, theme))
+        }
+
     private fun dashboardBaseAssetPath(): String =
         "${themeAssetFolder()}/background.png"
 
@@ -746,14 +754,14 @@ class MainActivity : Activity() {
     private fun countdownBackground(assetName: String, fallbackColor: Int): Drawable =
         themeAsset(assetName) ?: roundedSurface(fallbackColor)
 
-    private fun compactCountdown(view: TextView): TextView = view.apply {
+    private fun compactCountdown(view: View): View = (view as? TextView)?.apply {
         gravity = Gravity.CENTER
         textSize = 13f
         includeFontPadding = false
         maxLines = 3
         setLineSpacing(0f, 0.95f)
         setPadding(dp(6), dp(4), dp(6), dp(4))
-    }
+    } ?: view
 
     private fun fixedCardLayout(width: Int, height: Int, bottomMargin: Int = 0): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(if (width == 0) -1 else dp(width), dp(height)).apply {
@@ -854,6 +862,7 @@ class MainActivity : Activity() {
                         val customAsset = (view.tag as? String)
                             ?.takeIf { it.startsWith("theme_asset:") }
                             ?.removePrefix("theme_asset:")
+                            ?.substringBefore("|")
                         val role = actionButtonRole(view.text?.toString().orEmpty())
                         view.background = customAsset?.let { themeAsset(it, pageHint) }
                             ?: actionButtonBackground(role, pageHint)
@@ -868,6 +877,7 @@ class MainActivity : Activity() {
                     val customAsset = (view.tag as? String)
                         ?.takeIf { it.startsWith("theme_asset:") }
                         ?.removePrefix("theme_asset:")
+                        ?.substringBefore("|")
                     view.background = customAsset?.let { themeAsset(it, pageHint) }
                         ?: themeAsset("input", pageHint)
                         ?: roundedSurface(inputGreen)
@@ -880,6 +890,7 @@ class MainActivity : Activity() {
                     val customAsset = (view.tag as? String)
                         ?.takeIf { it.startsWith("theme_asset:") }
                         ?.removePrefix("theme_asset:")
+                        ?.substringBefore("|")
                     view.background = customAsset?.let { themeAsset(it, pageHint) }
                         ?: themeAsset("icon_button", pageHint)
                         ?: roundedSurface(bottomGreen)
@@ -909,15 +920,27 @@ class MainActivity : Activity() {
         if (view is DatePicker || view is TimePicker) return
         if (view is TextView) {
             val isGold = view.currentTextColor == gold
-            val isWhiteException = view.tag == "theme3_text_white"
+            val isCaseDetailsNote = (view.tag as? String)?.endsWith("|case_details_note") == true
+            val isWhiteException = view.tag == "theme3_text_white" ||
+                (view.tag as? String)?.endsWith("|theme3_text_white") == true
             val isRedAction = view is Button && actionButtonRole(view.text?.toString().orEmpty()) in setOf("cancel", "delete", "schedule_remove")
             view.setTextColor(when {
+                isCaseDetailsNote -> if (maktabiDarkMode) Color.WHITE else Color.BLACK
                 isWhiteException -> Color.WHITE
                 isRedAction -> ink
                 isGold -> gold
                 else -> ink
             })
-            if (view is EditText) view.setHintTextColor(if (isWhiteException) Color.WHITE else muted)
+            if (view is EditText) {
+                view.setHintTextColor(
+                    when {
+                        isCaseDetailsNote && maktabiDarkMode -> Color.WHITE
+                        isCaseDetailsNote -> Color.BLACK
+                        isWhiteException -> Color.WHITE
+                        else -> muted
+                    }
+                )
+            }
         }
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) applyTheme3TextColors(view.getChildAt(index))
@@ -1483,7 +1506,8 @@ class MainActivity : Activity() {
                         item.optBoolean("awaitingSchedule"),
                         item.optBoolean("isAppeal", item.optBoolean("awaitingSchedule")),
                         item.optString("wilaya"),
-                        item.optString("prosecutionAppealDate")
+                        item.optString("prosecutionAppealDate"),
+                        item.optString("appealFilingDate")
                     )
                 )
             }
@@ -1879,6 +1903,7 @@ class MainActivity : Activity() {
                 put("isAppeal", audience.isAppeal)
                 put("wilaya", audience.wilaya)
                 put("prosecutionAppealDate", audience.prosecutionAppealDate)
+                put("appealFilingDate", audience.appealFilingDate)
             })
         }
         val savedRecoursUpdates = JSONObject()
@@ -4680,14 +4705,7 @@ class MainActivity : Activity() {
         contentDescription = languageText("Show case information", "عرض معلومات الملف")
         isClickable = true
         isFocusable = true
-        background = if (maktabiDarkMode) {
-            GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(darkModeInfoCircleColor)
-            }
-        } else {
-            getDrawable(R.drawable.calendar_selected_day)
-        }
+        background = pickerAssetDrawable("calendar_selected_day", R.drawable.calendar_selected_day)
         addView(TextView(this@MainActivity).apply {
             text = "i"
             textSize = 14f
@@ -4793,7 +4811,7 @@ class MainActivity : Activity() {
                         recoursCaseCard(record)
                     )
                 } + followUpAudiences.map { audience ->
-                    val deadline = followUpRecoursDeadline(audience.startDate)
+                    val deadline = followUpRecoursDeadline(audience)
                     Triple(
                         DeadlineDisplayRules.cardOrder(deadline?.minus(System.currentTimeMillis())),
                         deadline ?: Long.MAX_VALUE,
@@ -5055,7 +5073,15 @@ class MainActivity : Activity() {
         applyCardBackground("recours", popupGreen)
         elevation = dp(2).toFloat()
         addView(hearingSquareContent(record))
-        addView(compactCountdown(recoursCountdown(record)), countdownLayoutParams(4))
+        val countdown = recoursCountdown(record)
+        val countdownParams = if (countdown is FrameLayout) {
+            LinearLayout.LayoutParams(-1, dp(54)).apply {
+                setMargins(0, dp(4), 0, 0)
+            }
+        } else {
+            countdownLayoutParams(4)
+        }
+        addView(compactCountdown(countdown), countdownParams)
         setOnClickListener { openCaseDetails(record) }
     }.let { card -> wrapCardWithInfoButton(card, record) }
 
@@ -5076,6 +5102,14 @@ class MainActivity : Activity() {
         addView(label(displayAdverseName(adverse, "", ""), 17, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
         addView(label(displayChoice(audience.jurisdiction), 16, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
         addView(label(displayChoice(audience.type), 16, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
+        audience.appealFilingDate.takeIf { it.isNotBlank() }?.let {
+            addView(label(
+                "${languageText("Appeal memorandum filed", "تاريخ إيداع مذكرة الطعن")}: $it",
+                14,
+                muted,
+                false
+            ).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
+        }
         addView(compactCountdown(followUpRecoursCountdown(audience)), countdownLayoutParams(5))
         setOnClickListener { showRecoursAudienceDetailsDialog(audience) }
     }
@@ -5100,23 +5134,67 @@ class MainActivity : Activity() {
     private fun followUpRecoursDeadline(startDate: String): Long? =
         AppealDeadlineRules.followUpDeadline(startDate)
 
+    private fun followUpRecoursDeadline(audience: RecoursAudience): Long? =
+        if (audience.appealFilingDate.isBlank()) {
+            followUpRecoursDeadline(audience.startDate)
+        } else {
+            AppealDeadlineRules.followUpAnswerDeadline(audience.appealFilingDate)
+        }
+
+    private fun showAppealFilingDatePicker(audience: RecoursAudience) {
+        val selected = Calendar.getInstance().apply {
+            parseDateSafely(audience.appealFilingDate, "dd/MM/yyyy")?.let { time = it }
+        }
+        DatePickerDialog(
+            this,
+            { _, year, month, day ->
+                val index = recoursAudiences.indexOfFirst { it.id == audience.id }
+                if (index < 0) {
+                    toast(languageText("Recours introuvable", "تعذر العثور على الطعن"))
+                    return@DatePickerDialog
+                }
+                recoursAudiences[index] = recoursAudiences[index].copy(
+                    appealFilingDate = "%02d/%02d/%04d".format(Locale.US, day, month + 1, year)
+                )
+                saveLocalData()
+                showDashboard()
+            },
+            selected.get(Calendar.YEAR),
+            selected.get(Calendar.MONTH),
+            selected.get(Calendar.DAY_OF_MONTH)
+        ).apply {
+            setOnShowListener { styleTheme2Dialog(this) }
+        }.show()
+    }
+
     private fun followUpRecoursCountdown(audience: RecoursAudience): TextView = TextView(this).apply {
         gravity = Gravity.CENTER
         textSize = 15f
         setPadding(dp(6), dp(6), dp(6), dp(6))
         contentDescription = languageText(
-            "60-day deadline to file the recours memorandum",
-            "أجل 60 يوما لإيداع مذكرة الطعن"
+            if (audience.appealFilingDate.isBlank()) {
+                "60-day deadline to file the recours memorandum"
+            } else {
+                "30-day deadline to file the response memorandum"
+            },
+            if (audience.appealFilingDate.isBlank()) {
+                "أجل 60 يوما لإيداع مذكرة الطعن"
+            } else {
+                "أجل 30 يوما لإيداع مذكرة جوابية"
+            }
         )
-        val deadline = followUpRecoursDeadline(audience.startDate)
+        val deadline = followUpRecoursDeadline(audience)
         if (deadline == null) {
             text = audience.startDate
             background = countdownBackground("countdown_button_reminder", green)
             return@apply
         }
         setOnClickListener {
-            if (deadline <= System.currentTimeMillis()) showExpiredRecoursAudienceActions(audience)
-            else showRecoursAudienceDetailsDialog(audience)
+            if (audience.appealFilingDate.isBlank()) {
+                showAppealFilingDatePicker(audience)
+            } else {
+                showRecoursAudienceDetailsDialog(audience)
+            }
         }
         val update = object : Runnable {
             override fun run() {
@@ -5124,16 +5202,32 @@ class MainActivity : Activity() {
                 when (DeadlineDisplayRules.phase(remaining)) {
                     DeadlinePhase.EXPIRED -> {
                         text = languageText(
-                            "Deadline expired: file the recours memorandum",
-                            "انتهى أجل إيداع مذكرة الطعن"
+                            if (audience.appealFilingDate.isBlank()) {
+                                "Deadline expired: file the recours memorandum"
+                            } else {
+                                "Response memorandum deadline expired"
+                            },
+                            if (audience.appealFilingDate.isBlank()) {
+                                "انتهى أجل إيداع مذكرة الطعن"
+                            } else {
+                                "انتهى أجل إيداع مذكرة جوابية"
+                            }
                         )
                         background = countdownBackground("countdown_button_followup_expired", Color.rgb(190, 52, 48))
                         clearAnimation()
                     }
                     DeadlinePhase.VERY_SOON -> {
                         text = languageText(
-                            "Very soon: file the recours memorandum\n${formatCountdown(remaining)}",
-                            "قريبا جدا: إيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                            if (audience.appealFilingDate.isBlank()) {
+                                "Very soon: file the recours memorandum\n${formatCountdown(remaining)}"
+                            } else {
+                                "Very soon: file the response memorandum\n${formatCountdown(remaining)}"
+                            },
+                            if (audience.appealFilingDate.isBlank()) {
+                                "قريبا جدا: إيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                            } else {
+                                "قريبا جدا: إيداع مذكرة جوابية\n${formatCountdown(remaining)}"
+                            }
                         )
                         background = countdownBackground("countdown_button_very_soon", Color.rgb(190, 52, 48))
                         startPulseAnimation(this@apply)
@@ -5141,8 +5235,16 @@ class MainActivity : Activity() {
                     }
                     DeadlinePhase.SOON -> {
                         text = languageText(
-                            "Soon: file the recours memorandum\n${formatCountdown(remaining)}",
-                            "قريبا: إيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                            if (audience.appealFilingDate.isBlank()) {
+                                "Soon: file the recours memorandum\n${formatCountdown(remaining)}"
+                            } else {
+                                "Soon: file the response memorandum\n${formatCountdown(remaining)}"
+                            },
+                            if (audience.appealFilingDate.isBlank()) {
+                                "قريبا: إيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                            } else {
+                                "قريبا: إيداع مذكرة جوابية\n${formatCountdown(remaining)}"
+                            }
                         )
                         background = countdownBackground("countdown_button_soon", Color.rgb(218, 139, 31))
                         startPulseAnimation(this@apply)
@@ -5150,8 +5252,16 @@ class MainActivity : Activity() {
                     }
                     DeadlinePhase.ALERT -> {
                         text = languageText(
-                            "Reminder: file the recours memorandum\n${formatCountdown(remaining)}",
-                            "تنبيه لإيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                            if (audience.appealFilingDate.isBlank()) {
+                                "Reminder: file the recours memorandum\n${formatCountdown(remaining)}"
+                            } else {
+                                "Reminder: file the response memorandum\n${formatCountdown(remaining)}"
+                            },
+                            if (audience.appealFilingDate.isBlank()) {
+                                "تنبيه لإيداع مذكرة الطعن\n${formatCountdown(remaining)}"
+                            } else {
+                                "تنبيه لإيداع مذكرة جوابية\n${formatCountdown(remaining)}"
+                            }
                         )
                         background = countdownBackground("countdown_button_reminder", green)
                         startPulseAnimation(this@apply)
@@ -5159,8 +5269,8 @@ class MainActivity : Activity() {
                     }
                     DeadlinePhase.BEFORE_ALERT -> {
                         text = languageText(
-                            "Délai de 60 jours\n${formatCountdown(remaining)}",
-                            "أجل 60 يوما\n${formatCountdown(remaining)}"
+                            "Délai de ${if (audience.appealFilingDate.isBlank()) 60 else 30} jours\n${formatCountdown(remaining)}",
+                            "أجل ${if (audience.appealFilingDate.isBlank()) 60 else 30} يوما\n${formatCountdown(remaining)}"
                         )
                         background = countdownBackground("countdown_button_reminder", green)
                         postDelayed(this, 1000L)
@@ -5502,6 +5612,12 @@ class MainActivity : Activity() {
                         ?.let { reason ->
                             addView(label(displayUpdateReason(reason), 15, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
                         }
+                    addView(label(
+                        languageText("Until the decision", "إلى غاية الفصل"),
+                        14,
+                        muted,
+                        true
+                    ).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
                     addView(compactCountdown(complaintCountdown(complaint)), countdownLayoutParams(4))
                     setOnClickListener { openComplaintDetails(complaint) }
                 }, LinearLayout.LayoutParams(dp(230), dp(330)).apply { setMargins(if (index == 0) 0 else dp(10), 0, 0, 0) })
@@ -5845,6 +5961,9 @@ class MainActivity : Activity() {
 
     private fun recoursDeadline(record: CaseRecord): Long? {
         if (isReturnRequiredCase(record)) return null
+        if (requiresOppositionBeforeAppeal(record) && record.notificationDate.isNotBlank()) {
+            return AppealDeadlineRules.oppositionDeadline(record.notificationDate)
+        }
         closedCaseDeadlineProcedure(record)?.let { procedure ->
             val jurisdictionDays = when (procedure) {
                 ClosedCaseDeadlineProcedure.APPEAL -> 10
@@ -5949,14 +6068,18 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun recoursCountdown(record: CaseRecord): TextView = TextView(this).apply {
+    private fun recoursCountdown(record: CaseRecord): View {
+        val awaitingNotification = requiresJudgmentMode(record) &&
+            closedCaseIsAbsentJudgment(record) && record.notificationDate.isBlank()
+        if (awaitingNotification) {
+            return greenUpdateButton { showAbsentJudgmentActions(record) }
+        }
+        return TextView(this).apply {
         tag = "theme3_text_white"
         gravity = Gravity.CENTER
         textSize = 16f
         setPadding(dp(6), dp(6), dp(6), dp(6))
         val isAppeal = isAppealSourceCase(record)
-        val awaitingNotification = requiresJudgmentMode(record) &&
-            closedCaseIsAbsentJudgment(record) && record.notificationDate.isBlank()
         val missingDeliberationDate = record.disposed &&
             closedCaseDeadlineProcedure(record) != null &&
             deliberationDate(record) == null && !awaitingNotification
@@ -5965,8 +6088,6 @@ class MainActivity : Activity() {
         contentDescription = when {
             missingDeliberationDate ->
                 languageText("Record deliberation date", "تسجيل تاريخ المداولة")
-            awaitingNotification ->
-                languageText("Enregistrer la notification", "تسجيل التبليغ")
             oppositionRequired ->
                 languageText("Register an opposition hearing", "تسجيل جلسة معارضة")
             deadline?.let { it <= System.currentTimeMillis() } == true ->
@@ -5979,8 +6100,6 @@ class MainActivity : Activity() {
         setOnClickListener {
             if (missingDeliberationDate) {
                 showEditDeliberationDialog(record, deliberationUpdate(record))
-            } else if (awaitingNotification) {
-                showCaseNotificationDatePicker(record)
             } else if (oppositionRequired) {
                 showOppositionDatePicker(record)
             } else if (deadline?.let { it <= System.currentTimeMillis() } == true) {
@@ -5989,22 +6108,33 @@ class MainActivity : Activity() {
                 showRecoursAudienceDialog(record, isAppeal = isAppeal)
             }
         }
-        if (awaitingNotification) {
-            text = languageText(
-                "Default judgment: register notification",
-                "حكم غيابي: سجل التبليغ"
-            )
-            setTextColor(Color.WHITE)
-            background = countdownBackground("countdown_button_reminder", green)
-            return@apply
-        }
         if (oppositionRequired) {
-            text = languageText(
-                "Opposition required before appeal",
-                "استئناف غير ممكن قبل المعارضة"
-            )
-            setTextColor(Color.WHITE)
-            background = countdownBackground("countdown_button_reminder", green)
+            if (deadline == null) {
+                text = languageText("Register opposition", "معارضة")
+                setTextColor(Color.WHITE)
+                background = countdownBackground("countdown_button_reminder", green)
+                return@apply
+            }
+            val update = object : Runnable {
+                override fun run() {
+                    val remaining = deadline - System.currentTimeMillis()
+                    text = if (remaining <= 0L) {
+                        languageText("Opposition\nDeadline expired", "معارضة\nانتهى الأجل")
+                    } else {
+                        languageText(
+                            "Opposition\n${formatCountdown(remaining)}",
+                            "معارضة\n${formatCountdown(remaining)}"
+                        )
+                    }
+                    setTextColor(Color.WHITE)
+                    background = countdownBackground(
+                        if (remaining <= 0L) "countdown_button_recours_expired" else "countdown_button_reminder",
+                        if (remaining <= 0L) Color.rgb(190, 52, 48) else green
+                    )
+                    if (remaining > 0L) postDelayed(this, 1000L) else clearAnimation()
+                }
+            }
+            post(update)
             return@apply
         }
         if (deadline == null) {
@@ -6047,6 +6177,19 @@ class MainActivity : Activity() {
             }
         }
         post(update)
+        }
+    }
+
+    private fun showAbsentJudgmentActions(record: CaseRecord) {
+        PopupDialogBuilder(this)
+            .setTitle(languageText("Record notification date", "تسجيل تاريخ التبليغ"))
+            .setNegativeButton(languageText("Register opposition", "تسجيل معارضة")) { _, _ ->
+                showOppositionDatePicker(record)
+            }
+            .setPositiveButton(languageText("Yes", "نعم")) { _, _ ->
+                showCaseNotificationDatePicker(record)
+            }
+            .show()
     }
 
     private fun showOppositionDatePicker(record: CaseRecord) {
@@ -7027,6 +7170,25 @@ class MainActivity : Activity() {
             }
             addView(label("$caseNumberLabel: ${audience.caseNumber.ifBlank { "—" }}", 17, ink, true))
             addView(label("$startDateLabel: ${audience.startDate}", 16, muted, false), marginParams(0, 7, 0, 0))
+            audience.appealFilingDate.takeIf { isAppeal.not() && it.isNotBlank() }?.let {
+                addView(label(
+                    "${languageText("Appeal memorandum filed", "تاريخ إيداع مذكرة الطعن")}: $it",
+                    16,
+                    muted,
+                    false
+                ), marginParams(0, 7, 0, 0))
+                val responseDeadline = AppealDeadlineRules.followUpAnswerDeadline(it)
+                    ?.let(AppealDeadlineRules::formatDate)
+                    .orEmpty()
+                if (responseDeadline.isNotBlank()) {
+                    addView(label(
+                        "${languageText("Response memorandum due", "آخر أجل لإيداع المذكرة الجوابية")}: $responseDeadline",
+                        16,
+                        gold,
+                        true
+                    ), marginParams(0, 5, 0, 0))
+                }
+            }
             if (isAppeal && audience.awaitingSchedule) {
                 addView(label(languageText("En attente de programmation", "في انتظار الجدولة"), 16, gold, true), marginParams(0, 7, 0, 0))
             } else {
@@ -8123,11 +8285,10 @@ class MainActivity : Activity() {
         val calendarHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = if (maktabiDarkMode) {
-                roundedSurface(darkModeCalendarHeaderColor)
-            } else {
-                getDrawable(R.drawable.calendar_header_background)
-            }
+            background = pickerAssetDrawable(
+                "calendar_header_background",
+                R.drawable.calendar_header_background
+            )
             val previous = TextView(this@MainActivity).apply {
                 text = "‹"
                 gravity = Gravity.CENTER
@@ -8217,16 +8378,9 @@ class MainActivity : Activity() {
                             else -> muted
                         }
                     )
-                    background = if (!selected) {
-                        null
-                    } else if (maktabiDarkMode) {
-                        android.graphics.drawable.GradientDrawable().apply {
-                            shape = android.graphics.drawable.GradientDrawable.OVAL
-                            setColor(darkModeCalendarSelectedDayColor)
-                        }
-                    } else {
-                        getDrawable(R.drawable.calendar_selected_day)?.mutate()
-                    }
+                    background = if (selected) {
+                        pickerAssetDrawable("calendar_selected_day", R.drawable.calendar_selected_day)
+                    } else null
                     contentDescription = SimpleDateFormat("dd/MM/yyyy", Locale.US).format(date.time)
                     setOnClickListener {
                         selectedDate.timeInMillis = date.timeInMillis
@@ -8459,13 +8613,19 @@ class MainActivity : Activity() {
             val header = datePicker.findViewById<View>(headerId)
             val headerHeight = dp(96)
             header?.apply {
-                setBackgroundResource(R.drawable.calendar_header_background)
+                background = pickerAssetDrawable(
+                    "calendar_header_background",
+                    R.drawable.calendar_header_background
+                )
                 layoutParams = layoutParams.apply { height = headerHeight }
             }
             datePicker.post {
                 header?.let {
                     val headerBackground = View(this@MainActivity).apply {
-                        setBackgroundResource(R.drawable.calendar_header_background)
+                        background = pickerAssetDrawable(
+                            "calendar_header_background",
+                            R.drawable.calendar_header_background
+                        )
                         isClickable = false
                         isFocusable = false
                     }
@@ -8508,7 +8668,10 @@ class MainActivity : Activity() {
         picker.setBackgroundResource(R.drawable.clock_background)
         val headerId = resources.getIdentifier("time_header", "id", "android")
         picker.findViewById<View>(headerId)?.apply {
-            setBackgroundResource(R.drawable.clock_header_background)
+            background = pickerAssetDrawable(
+                "clock_header_background",
+                R.drawable.clock_header_background
+            )
             layoutParams = layoutParams.apply { height = dp(96) }
         }
         listOf("hours", "minutes").forEach { name ->
@@ -8526,7 +8689,9 @@ class MainActivity : Activity() {
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.text = languageText("Annuler", "إلغاء")
         styleDateTimePickerActions(
             dialog,
+            "clock_confirm_button_background",
             R.drawable.clock_confirm_button_background,
+            "clock_cancel_button_background",
             R.drawable.clock_cancel_button_background,
             R.drawable.clock_background
         )
@@ -8543,7 +8708,7 @@ class MainActivity : Activity() {
             selectedStates.forEach { state ->
                 addState(
                     state,
-                    resources.getDrawable(R.drawable.clock_selected_time, theme).mutate()
+                    pickerAssetDrawable("clock_selected_time", R.drawable.clock_selected_time).mutate()
                 )
             }
             addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
@@ -8552,7 +8717,9 @@ class MainActivity : Activity() {
     private fun styleCalendarPickerActions(dialog: AlertDialog) {
         styleDateTimePickerActions(
             dialog,
+            "calendar_confirm_button_background",
             R.drawable.calendar_confirm_button_background,
+            "calendar_cancel_button_background",
             R.drawable.calendar_cancel_button_background,
             R.drawable.calendar_background
         )
@@ -8560,7 +8727,9 @@ class MainActivity : Activity() {
 
     private fun styleDateTimePickerActions(
         dialog: AlertDialog,
+        confirmAsset: String,
         confirmBackground: Int,
+        cancelAsset: String,
         cancelBackground: Int,
         panelBackground: Int
     ) {
@@ -8580,13 +8749,11 @@ class MainActivity : Activity() {
         listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE).forEach { buttonType ->
             dialog.getButton(buttonType)?.apply {
                 backgroundTintList = null
-                setBackgroundResource(
-                    if (buttonType == AlertDialog.BUTTON_NEGATIVE) {
-                        cancelBackground
-                    } else {
-                        confirmBackground
-                    }
-                )
+                background = if (buttonType == AlertDialog.BUTTON_NEGATIVE) {
+                    pickerAssetDrawable(cancelAsset, cancelBackground)
+                } else {
+                    pickerAssetDrawable(confirmAsset, confirmBackground)
+                }
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 textAlignment = View.TEXT_ALIGNMENT_CENTER
@@ -9782,6 +9949,14 @@ class MainActivity : Activity() {
                 addView(label(displayAdverseName(record), 18, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 addView(label(record.title, 19, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 if (archived) {
+                    if (hasOppositionUpdate(record)) {
+                        addView(label(
+                            languageText("Opposition case", "معارضة"),
+                            15,
+                            gold,
+                            true
+                        ).apply { gravity = Gravity.CENTER }, marginParams(0, 5, 0, 0))
+                    }
                     val deliberation = deliberationUpdate(record)
                     addView(label(
                         deliberation?.date ?: record.closedScheduleDate.ifBlank {
@@ -13923,9 +14098,15 @@ class MainActivity : Activity() {
                 val remaining = deadline - System.currentTimeMillis()
                 when (DeadlineDisplayRules.phase(remaining)) {
                     DeadlinePhase.EXPIRED -> {
-                        text = languageText("Délai expiré", "انتهى الأجل")
-                        setTextColor(Color.WHITE)
-                        background = countdownBackground("countdown_button_deadline_expired", Color.rgb(150, 44, 40))
+                        text = languageText("Mise à jour", "تحديث")
+                        textSize = 13f
+                        setPadding(dp(6), dp(4), dp(6), dp(4))
+                        setTextColor(ink)
+                        background = exactThemeAsset("button_mise_a_jour")
+                            ?: roundedSurface(bottomGreen)
+                        layoutParams = LinearLayout.LayoutParams(-1, dp(54)).apply {
+                            setMargins(0, dp(4), 0, 0)
+                        }
                         clearAnimation()
                     }
                     DeadlinePhase.VERY_SOON -> {
@@ -14015,22 +14196,10 @@ class MainActivity : Activity() {
             val canAddAppeal = canAddAppealFromCase(record)
             val canAddRecours = canAddRecoursFromCase(record)
             if (requiresOppositionBeforeAppeal(record) && linkedOppositionCase(record) == null) {
-                root.addView(Button(this).apply {
-                    text = if (record.notificationDate.isBlank()) {
-                        languageText("Enregistrer la notification", "تسجيل التبليغ")
-                    } else {
-                        languageText("+ Ajouter une opposition", "+ إضافة معارضة")
-                    }
-                    textSize = 16f
-                    isAllCaps = false
-                    setTextColor(ink)
-                    background = roundedSurface(bottomGreen)
-                    elevation = dp(2).toFloat()
-                    setOnClickListener {
-                        if (record.notificationDate.isBlank()) showCaseNotificationDatePicker(record)
-                        else showOppositionDatePicker(record)
-                    }
-                }, LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
+                root.addView(greenUpdateButton {
+                    if (record.notificationDate.isBlank()) showAbsentJudgmentActions(record)
+                    else showOppositionDatePicker(record)
+                }, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
             }
             if ((canAddAppeal || canAddRecours) && deliberationDate(record) != null) {
                 root.addView(Button(this).apply {
@@ -14712,9 +14881,15 @@ class MainActivity : Activity() {
                 val notificationLabel = record.notificationDate.takeIf { it.isNotBlank() }
                     ?.let { "${languageText("Notification date", "تاريخ التبليغ")}: $it" }
                     ?: languageText("Enregistrer la date de notification", "تسجيل تاريخ التبليغ")
-                addView(actionButton(notificationLabel) {
-                    showCaseNotificationDatePicker(record)
-                }, marginParams(0, 14, 0, 0))
+                if (record.notificationDate.isBlank()) {
+                    addView(greenUpdateButton {
+                        showAbsentJudgmentActions(record)
+                    }, marginParams(0, 14, 0, 0))
+                } else {
+                    addView(actionButton(notificationLabel) {
+                        showCaseNotificationDatePicker(record)
+                    }, marginParams(0, 14, 0, 0))
+                }
             }
             val casePayments = payments.mapIndexedNotNull { index, payment ->
                 if (!payment.isComplaint && caseClients(record).contains(payment.client) && payment.caseNumber == record.number && payment.caseYear == record.year) index to payment else null
@@ -15687,8 +15862,9 @@ class MainActivity : Activity() {
                     gravity = Gravity.TOP
                     minLines = 7
                     setText(caseNotes[caseKey(record)].orEmpty())
-                    tag = "theme_asset:card_note"
-                    setTextColor(ink)
+                    tag = "theme_asset:card_note|case_details_note"
+                    setTextColor(if (maktabiDarkMode) Color.WHITE else Color.BLACK)
+                    setHintTextColor(if (maktabiDarkMode) Color.WHITE else Color.BLACK)
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {

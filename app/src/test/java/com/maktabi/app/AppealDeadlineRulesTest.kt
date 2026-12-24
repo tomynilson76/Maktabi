@@ -84,6 +84,14 @@ class AppealDeadlineRulesTest {
     }
 
     @Test
+    fun oppositionDeadlineIsTenDaysFromNotification() {
+        val deadline = AppealDeadlineRules.oppositionDeadline("01/01/2026")
+
+        assertEquals("11/01/2026", AppealDeadlineRules.formatDate(deadline!!))
+        assertEquals(null, AppealDeadlineRules.oppositionDeadline("31/02/2026"))
+    }
+
+    @Test
     fun recoursFollowUpDeadlineIsSixtyDaysAfterRegistration() {
         val deadline = AppealDeadlineRules.followUpDeadline("01/01/2026")
 
@@ -93,5 +101,13 @@ class AppealDeadlineRulesTest {
     @Test
     fun recoursFollowUpDeadlineRejectsInvalidRegistrationDates() {
         assertEquals(null, AppealDeadlineRules.followUpDeadline("31/02/2026"))
+    }
+
+    @Test
+    fun responseMemorandumDeadlineIsThirtyDaysAfterAppealFiling() {
+        val deadline = AppealDeadlineRules.followUpAnswerDeadline("01/01/2026")
+
+        assertEquals("31/01/2026", AppealDeadlineRules.formatDate(deadline!!))
+        assertEquals(null, AppealDeadlineRules.followUpAnswerDeadline("31/02/2026"))
     }
 }

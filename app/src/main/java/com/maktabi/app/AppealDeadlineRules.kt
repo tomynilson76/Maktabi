@@ -66,7 +66,16 @@ internal object AppealDeadlineRules {
         }.timeInMillis
     }
 
-    fun followUpDeadline(startDate: String): Long? {
+    fun oppositionDeadline(notificationDate: String): Long? =
+        deadline(null, notificationDate, isAbsentJudgment = true, days = 10)
+
+    fun followUpDeadline(startDate: String): Long? =
+        followUpDeadline(startDate, 60)
+
+    fun followUpAnswerDeadline(startDate: String): Long? =
+        followUpDeadline(startDate, 30)
+
+    private fun followUpDeadline(startDate: String, days: Int): Long? {
         val parsed = runCatching {
             SimpleDateFormat("dd/MM/yyyy", Locale.US).apply { isLenient = false }.parse(startDate)
         }.getOrNull() ?: return null
@@ -76,7 +85,7 @@ internal object AppealDeadlineRules {
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            add(Calendar.DAY_OF_MONTH, 60)
+            add(Calendar.DAY_OF_MONTH, days)
             set(Calendar.HOUR_OF_DAY, 23)
             set(Calendar.MINUTE, 59)
             set(Calendar.SECOND, 59)

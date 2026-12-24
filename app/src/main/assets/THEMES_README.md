@@ -28,6 +28,8 @@ Countdown text and behavior remain code-driven; their editable backgrounds are t
 
 Calendar case and appeal cards use `card_calendar_case.png` (1080x360 px). The month grid panel uses its standalone `calendar_month.png` asset (760x700 px), separate from the `calendar.png` page background and shared popup assets.
 
+Dark-mode calendar and clock pickers use independently editable copies in `Dark Mode/theme3/`: selected day/time, header, confirm, and cancel PNGs. The app keeps using the original `res/drawable` files in light mode.
+
 Client and case detail assets:
 
 - `input_note_clients_page.png`: client-details note field.
