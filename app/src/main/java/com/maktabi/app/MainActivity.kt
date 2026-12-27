@@ -3932,12 +3932,15 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL
                     addView(notificationBell(), LinearLayout.LayoutParams(dp(48), dp(48)))
                     addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
-                    addView(ImageButton(this@MainActivity).apply {
-                        contentDescription = languageText("Synchroniser", "مزامنة")
-                        setImageResource(android.R.drawable.ic_popup_sync)
-                        setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
-                        background = roundedSurface(Color.TRANSPARENT)
-                        setOnClickListener { synchronizeAccountNow() }
+                    addView(FrameLayout(this@MainActivity).apply {
+                        addView(ImageButton(this@MainActivity).apply {
+                            contentDescription = languageText("Synchroniser", "مزامنة")
+                            setImageResource(android.R.drawable.ic_popup_sync)
+                            setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
+                            background = roundedSurface(Color.TRANSPARENT)
+                            setOnClickListener { synchronizeAccountNow() }
+                        }, FrameLayout.LayoutParams(-1, -1))
+                        addView(connectivityIndicator(), FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER))
                     }, LinearLayout.LayoutParams(dp(42), dp(48)).apply { setMargins(0, 0, dp(4), 0) })
                     addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)))
                 }
@@ -5227,7 +5230,7 @@ class MainActivity : Activity() {
         }, marginParams(0, 4, 0, 0))
         addView(greenUpdateButton {
             showPendingAppealUpdateDialog(audience)
-        }, LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(dp(4), dp(12), dp(4), 0) })
+        }, dashboardCardActionLayoutParams(dp(54), dp(12)))
         setOnClickListener { showRecoursAudienceDetailsDialog(audience) }
     }
 
@@ -5238,7 +5241,7 @@ class MainActivity : Activity() {
         val caseNumber = styleInput(AutoCompleteTextView(this).apply {
             hint = languageText("Numéro du dossier en appel", "رقم ملف جهة الاستئناف")
             gravity = Gravity.CENTER
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, caseNumberOptions))
+            setAdapter(themedDropdownAdapter(caseNumberOptions))
             threshold = 1
         })
         val hearingDate = label(
@@ -5259,11 +5262,7 @@ class MainActivity : Activity() {
             threshold = 0
             setOnClickListener { showDropDown() }
             setOnFocusChangeListener { _, hasFocus -> if (hasFocus) post { showDropDown() } }
-            setAdapter(ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_dropdown_item_1line,
-                caseUpdateReasonChoices.map(::displayChoice)
-            ))
+            setAdapter(themedDropdownAdapter(caseUpdateReasonChoices.map(::displayChoice)))
         })
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -5388,9 +5387,7 @@ class MainActivity : Activity() {
         addView(hearingSquareContent(record))
         val countdown = recoursCountdown(record)
         val countdownParams = if (countdown is FrameLayout) {
-            LinearLayout.LayoutParams(-1, dp(54)).apply {
-                setMargins(0, dp(4), 0, 0)
-            }
+            dashboardCardActionLayoutParams(dp(54), dp(4))
         } else {
             countdownLayoutParams(4)
         }
@@ -5616,7 +5613,7 @@ class MainActivity : Activity() {
                     applyCardBackground("home_audience", popupGreen)
                     elevation = dp(2).toFloat()
                     addView(hearingSquareContent(record))
-                    addView(pastAudienceButton(record), LinearLayout.LayoutParams(-1, dp(54)).apply { setMargins(0, dp(10), 0, 0) })
+                    addView(pastAudienceButton(record), dashboardCardActionLayoutParams(dp(54), dp(10)))
                 }
                 cards.addView(wrapCardWithInfoButton(card, record), LinearLayout.LayoutParams(dp(230), dp(330)).apply { setMargins(if (index == 0) 0 else dp(10), 0, 0, 0) })
             }
@@ -6797,7 +6794,7 @@ class MainActivity : Activity() {
         val client = AutoCompleteTextView(this).apply {
             hint = languageText("Client", "الزبون")
             gravity = Gravity.CENTER
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, clientNames))
+            setAdapter(themedDropdownAdapter(clientNames))
             threshold = 1
         }
         val adverse = EditText(this).apply { hint = languageText("Partie adverse", "الخصم"); gravity = Gravity.CENTER }
@@ -7040,7 +7037,7 @@ class MainActivity : Activity() {
                 languageText("Numéro du recours", "رقم الطعن")
             }
             gravity = Gravity.CENTER
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, recourseNumberOptions))
+            setAdapter(themedDropdownAdapter(recourseNumberOptions))
             threshold = 1
             if (isAppealWaitingForSchedule && !allowStandaloneOptions) visibility = View.GONE
             if (standaloneProcedure) setText(record.number)
@@ -7072,7 +7069,7 @@ class MainActivity : Activity() {
         ) {
             val partyName = AutoCompleteTextView(this).apply {
                 hint = languageText("Nom de la partie", "اسم الطرف")
-                setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, availablePartyNames))
+                setAdapter(themedDropdownAdapter(availablePartyNames))
                 threshold = 0
                 gravity = Gravity.CENTER
                 setText(name)
@@ -8133,7 +8130,7 @@ class MainActivity : Activity() {
         })
         val client = styleInput(AutoCompleteTextView(this).apply {
             hint = languageText("Client", "الموكل")
-            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, allClientNames().distinct()))
+            setAdapter(themedDropdownAdapter(allClientNames().distinct()))
             threshold = 1
             setText(clientValue)
             gravity = Gravity.CENTER
@@ -8348,11 +8345,7 @@ class MainActivity : Activity() {
             hint = languageText("Motif de la délibération", "سبب المداولة")
             setText(displayChoice("للمداولة"))
             threshold = 0
-            setAdapter(ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_dropdown_item_1line,
-                caseUpdateReasonChoices.map(::displayChoice)
-            ))
+            setAdapter(themedDropdownAdapter(caseUpdateReasonChoices.map(::displayChoice)))
         })
         val presentModeId = View.generateViewId()
         val absentModeId = View.generateViewId()
@@ -8402,11 +8395,7 @@ class MainActivity : Activity() {
         val updateReason = styleInput(AutoCompleteTextView(this).apply {
             hint = languageText("Motif de l'audience", "سبب الجلسة")
             threshold = 0
-            setAdapter(ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_dropdown_item_1line,
-                caseUpdateReasonChoices.map(::displayChoice)
-            ))
+            setAdapter(themedDropdownAdapter(caseUpdateReasonChoices.map(::displayChoice)))
         })
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -8921,6 +8910,12 @@ class MainActivity : Activity() {
     private fun greenUpdateButton(action: () -> Unit): View =
         greenImageButton(languageText("Mise à jour", "تحديث"), action)
 
+    private fun dashboardCardActionLayoutParams(height: Int, topMargin: Int = 0): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(dp(206), height).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setMargins(0, topMargin, 0, 0)
+        }
+
     private fun pastAudienceButton(record: CaseRecord): View =
         greenUpdateButton { openCaseDetails(record) }
 
@@ -8969,9 +8964,10 @@ class MainActivity : Activity() {
                     view.textAlignment = View.TEXT_ALIGNMENT_CENTER
                 }
                 is ImageButton -> view.background = themeAsset("icon_button", pageHint) ?: roundedSurface(bottomGreen)
+                is android.widget.ListView -> view.setBackgroundColor(popupGreen)
                 is TextView -> {
                     val isGold = view.currentTextColor == gold
-                    view.setTextColor(if (isGold) gold else Color.BLACK)
+                    view.setTextColor(if (isGold) gold else ink)
                     view.gravity = Gravity.CENTER
                 }
             }
@@ -9177,8 +9173,7 @@ class MainActivity : Activity() {
         override fun create(): AlertDialog = super.create().also { prepareDialogWindow(it) }
 
         override fun show(): AlertDialog = super.show().also {
-            prepareDialogWindow(it)
-            centerDialogTitle(it)
+            styleTheme2Dialog(it)
         }
     }
 
@@ -9314,6 +9309,7 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
         textAlignment = View.TEXT_ALIGNMENT_CENTER
         setPadding(dp(2), dp(6), dp(2), dp(6))
+        applyHalfButtonStyle()
         addTactilePressAnimation()
     }
 
@@ -9411,12 +9407,22 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun halfButtonBackground(pageHint: String = currentPage): Drawable? =
+        exactThemeAsset("button_half_access_rapide")
+            ?: themeAsset("button_half_access_rapide", pageHint)
+
+    private fun Button.applyHalfButtonStyle() {
+        halfButtonBackground()?.let { background = it }
+        backgroundTintList = null
+        setTextColor(ink)
+    }
+
     private fun Button.tabButtonStyle(selected: Boolean) {
         background = if (selected) {
-            themeAsset("button_selected", currentPage)
+            exactThemeAsset("button_selected")
                 ?: roundedSurface(if (maktabiDarkMode) darkModeButtonOrange else inputGreen)
         } else {
-            themeAsset("button", currentPage)
+            halfButtonBackground(currentPage)
                 ?: roundedSurface(if (maktabiDarkMode) darkModeButtonGreen else bottomGreen)
         }
         setTextColor(if (maktabiDarkMode) ink else Color.BLACK)
@@ -9592,7 +9598,7 @@ class MainActivity : Activity() {
             setTextColor(ink)
             typeface = fontTypefaceForLanguage(false, currentLanguage())
         }
-        val articleInput = AutoCompleteTextView(this).apply { hint = languageText("N° ou texte de l'article", "رقم أو نص المادة"); textSize = 15f; setSingleLine(false); background = roundedSurface(inputGreen); setPadding(dp(12), dp(4), dp(12), dp(4)); addTextChangedListener(simpleTextWatcher { val suggestions = previousArticleSuggestions(text.toString()); setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, suggestions)); if (suggestions.isNotEmpty()) showDropDown() }) }
+        val articleInput = AutoCompleteTextView(this).apply { hint = languageText("N° ou texte de l'article", "رقم أو نص المادة"); textSize = 15f; setSingleLine(false); background = roundedSurface(inputGreen); setPadding(dp(12), dp(4), dp(12), dp(4)); setTextColor(ink); setHintTextColor(muted); setDropDownBackgroundDrawable(roundedSurface(popupGreen)); addTextChangedListener(simpleTextWatcher { val suggestions = previousArticleSuggestions(text.toString()); setAdapter(themedDropdownAdapter(suggestions)); if (suggestions.isNotEmpty()) showDropDown() }) }
         val finalForm = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(oppositionProcedure, marginParams(0, 0, 0, 8)); addView(title.first); addView(labeledInput("Article de loi", "نص المادة", articleInput), marginParams(0, 8, 0, 0)); addView(statusInput(languageText("Statut de l'accusé", "حالة المتهم"), selectedAdverseStatus) { selectedAdverseStatus = it; adverseStatusEdited = true }, marginParams(0, 8, 0, 0)) }
         fun createStep(titleText: String, view: View, back: (() -> Unit)?, next: String, action: () -> Unit, cancel: Boolean = true) {
             val cancelButton = if (cancel) wizardActionButton(languageText("Annuler", "إلغاء")) else null
@@ -9889,7 +9895,54 @@ class MainActivity : Activity() {
         typeface = fontTypefaceForLanguage(typeface?.isBold == true, currentLanguage())
         background = roundedSurface(inputGreen)
         setPadding(dp(12), dp(4), dp(12), dp(4))
+        setTextColor(ink)
+        setHintTextColor(muted)
+        if (this is AutoCompleteTextView) {
+            setDropDownBackgroundDrawable(roundedSurface(popupGreen))
+        }
     }
+
+    private fun themedDropdownAdapter(values: List<String>): ArrayAdapter<String> =
+        object : ArrayAdapter<String>(this, android.R.layout.simple_dropdown_item_1line, values) {
+            private val allValues = values.toList()
+            private val partialMatchFilter = object : android.widget.Filter() {
+                override fun performFiltering(constraint: CharSequence?): FilterResults =
+                    FilterResults().apply {
+                        val query = constraint?.toString().orEmpty()
+                        val matches = if (query.isBlank()) allValues else allValues.filter {
+                            SearchMatcher.matches(query, it)
+                        }
+                        this.values = matches
+                        count = matches.size
+                    }
+
+                override fun publishResults(constraint: CharSequence?, results: FilterResults) {
+                    clear()
+                    (results.values as? List<*>)
+                        .orEmpty()
+                        .filterIsInstance<String>()
+                        .forEach(::add)
+                    notifyDataSetChanged()
+                }
+            }
+
+            override fun getFilter(): android.widget.Filter = partialMatchFilter
+
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                dropdownItem(position)
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
+                dropdownItem(position)
+
+            private fun dropdownItem(position: Int): TextView = TextView(this@MainActivity).apply {
+                text = getItem(position)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setTextColor(ink)
+                setBackgroundColor(popupGreen)
+                typeface = fontTypefaceForLanguage(false, currentLanguage())
+            }
+        }
 
     private fun bilingualField(french: String, arabic: String, clientSuggestions: Boolean): Pair<View, EditText> {
         val field = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -9897,8 +9950,11 @@ class MainActivity : Activity() {
         val input = AutoCompleteTextView(this).apply {
             hint = "..."
             textSize = 15f
+            setTextColor(ink)
+            setHintTextColor(muted)
+            setDropDownBackgroundDrawable(roundedSurface(popupGreen))
             if (clientSuggestions) {
-                setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, caseRecords.map { it.client }.filter { it.isNotBlank() }.distinct()))
+                setAdapter(themedDropdownAdapter(caseRecords.map { it.client }.filter { it.isNotBlank() }.distinct()))
                 threshold = 0
             }
         }
@@ -9912,6 +9968,9 @@ class MainActivity : Activity() {
             textSize = 15f
             background = roundedSurface(inputGreen)
             setPadding(dp(12), dp(4), dp(12), dp(4))
+            setTextColor(ink)
+            setHintTextColor(muted)
+            setDropDownBackgroundDrawable(roundedSurface(popupGreen))
         }
         return Pair(input, input)
     }
@@ -9921,14 +9980,23 @@ class MainActivity : Activity() {
         lastNameInput: AutoCompleteTextView,
         clientNames: List<String> = allClientNames()
     ) {
-        val suggestions = clientNames.map(String::trim).filter(String::isNotBlank).distinct()
+        val clients = clientNames.map(String::trim).filter(String::isNotBlank).distinct()
+        val choices = clients.associateWith { client ->
+            "${clientNumber(client)} · ${displayClientName(client)}"
+        }
+        val suggestions = choices.values.toList()
         listOf(firstNameInput, lastNameInput).forEach { input ->
-            input.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, suggestions))
+            input.setAdapter(themedDropdownAdapter(suggestions))
+            input.setTextColor(ink)
+            input.setHintTextColor(muted)
+            input.setDropDownBackgroundDrawable(roundedSurface(popupGreen))
             input.threshold = 0
         }
 
         fun selectClient(parent: android.widget.AdapterView<*>?, position: Int) {
-            val selectedName = parent?.getItemAtPosition(position)?.toString()?.trim().orEmpty()
+            val selectedChoice = parent?.getItemAtPosition(position)?.toString()?.trim().orEmpty()
+            val selectedName = choices.entries.firstOrNull { it.value == selectedChoice }?.key
+                ?: selectedChoice.substringAfter(" · ", selectedChoice)
             if (selectedName.isBlank()) return
             val (firstName, lastName) = splitClientName(selectedName)
             firstNameInput.setText(firstName, false)
@@ -10264,7 +10332,11 @@ class MainActivity : Activity() {
     ): View {
         val field = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         field.addView(bilingualLabel(french, arabic, 14, ink, true))
-        val displayOptions = options.map { displayChoice(it) }
+        val clientNames = allClientNames().toSet()
+        val displayOptions = options.map { option ->
+            if (option in clientNames) "${clientNumber(option)} · ${displayChoice(option)}"
+            else displayChoice(option)
+        }
         var committedIndex = options.indexOf(selectedOption)
         val dropdown = AutoCompleteTextView(this).apply {
             hint = languageText("Choisir", "اختر")
@@ -10274,17 +10346,9 @@ class MainActivity : Activity() {
             setTextColor(ink)
             setHintTextColor(muted)
             background = roundedSurface(inputGreen)
-            setDropDownBackgroundDrawable(roundedSurface(Color.WHITE))
+            setDropDownBackgroundDrawable(roundedSurface(popupGreen))
             if (!useDialogSelection) {
-                setAdapter(object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_dropdown_item_1line, displayOptions) {
-                    override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View = TextView(this@MainActivity).apply {
-                        text = getItem(position)
-                        gravity = Gravity.CENTER
-                        setPadding(dp(12), dp(12), dp(12), dp(12))
-                        setTextColor(ink)
-                        setBackgroundColor(Color.WHITE)
-                    }
-                })
+                setAdapter(themedDropdownAdapter(displayOptions))
             }
             selectedOption?.let { option ->
                 val selectedIndex = options.indexOf(option)
@@ -10525,7 +10589,7 @@ class MainActivity : Activity() {
             val clientIndex = complaintClients(it).indexOf(client)
             fields += listOf(it.title, it.phone, it.clientEmail, complaintClientPhone(it, clientIndex), complaintClientEmail(it, clientIndex))
         }
-        return fields.any { field -> field.contains(query, ignoreCase = true) }
+        return SearchMatcher.matches(query, fields)
     }
 
     private fun paymentDateSelector(initialDate: String): Pair<View, TextView> {
@@ -10989,24 +11053,22 @@ class MainActivity : Activity() {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(-1, -1))
         }
-        val connectivityIndicator = View(this@MainActivity).apply {
-            tag = "connectivity_indicator"
-            contentDescription = languageText("Offline", "غير متصل بالإنترنت")
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.rgb(211, 59, 59))
-                setStroke(dp(1), Color.WHITE)
-            }
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        }
-        dashboardConnectivityIndicator = connectivityIndicator
-        addView(connectivityIndicator, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.BOTTOM or Gravity.RIGHT).apply {
-            rightMargin = dp(8)
-            bottomMargin = dp(8)
-        })
         updateConnectivityIndicator(connectivityManager?.let(::isOnline) ?: false)
         updateNotificationBellIndicator(this)
         setOnClickListener { showNotificationsPage() }
+    }
+
+    private fun connectivityIndicator(): View = View(this).apply {
+        tag = "connectivity_indicator"
+        contentDescription = languageText("Offline", "غير متصل بالإنترنت")
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.rgb(211, 59, 59))
+            setStroke(dp(1), Color.WHITE)
+        }
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        dashboardConnectivityIndicator = this
+        updateConnectivityIndicator(connectivityManager?.let(::isOnline) ?: false)
     }
 
     private fun updateNotificationBellIndicator(bell: FrameLayout) {
@@ -11055,11 +11117,20 @@ class MainActivity : Activity() {
 
     private fun renderRecoursAudienceColumn(container: LinearLayout, archived: Boolean, query: String) {
         container.removeAllViews()
-        val normalized = query.trim().lowercase()
         val audiences = recoursAudiences.filter { audience ->
-            audience.archived == archived &&
-                (normalized.isBlank() || listOf(audience.caseNumber, audience.title, audience.client, audience.adverse)
-                    .any { it.lowercase().contains(normalized) })
+            val clients = AppealPartyParser.parse(audience.client, "appellant").map { it.name }
+            audience.archived == archived && SearchMatcher.matches(
+                query,
+                listOf(
+                    audience.caseNumber,
+                    audience.title,
+                    audience.client,
+                    audience.adverse,
+                    audience.hearingDate,
+                    audience.jurisdiction,
+                    audience.type
+                ) + clients.flatMap { listOf(it, clientNumber(it)) }
+            )
         }
         if (audiences.isEmpty()) {
             container.addView(bilingualLabel("Aucun recours archivé", "لا توجد طعون مؤرشفة", 15, muted, false))
@@ -11081,9 +11152,37 @@ class MainActivity : Activity() {
     }
 
     private fun matchesComplaintSearch(complaint: ComplaintRecord, query: String): Boolean {
-        val normalized = query.trim().lowercase()
-        if (normalized.isBlank()) return true
-        return listOf(complaint.title, complaint.client, complaint.number, complaint.status).any { it.lowercase().contains(normalized) }
+        val clients = complaintClients(complaint)
+        val searchableFields = mutableListOf(
+            complaint.title,
+            complaint.client,
+            complaint.number,
+            complaint.year,
+            complaint.status,
+            complaint.date,
+            complaintFilingDate(complaint).orEmpty(),
+            complaintLatestProcedureDate(complaint),
+            complaint.notes,
+            complaint.adverse,
+            complaint.phone,
+            complaint.adversePhone,
+            complaint.clientEmail,
+            complaint.jurisdiction,
+            complaint.type,
+            complaint.wilaya,
+            complaint.daira,
+            complaint.commune
+        )
+        clients.forEachIndexed { index, client ->
+            searchableFields += listOf(
+                client,
+                displayClientName(client),
+                clientNumber(client),
+                complaintClientPhone(complaint, index),
+                complaintClientEmail(complaint, index)
+            )
+        }
+        return SearchMatcher.matches(query, searchableFields)
     }
 
     private fun showUpdatesPage(addToHistory: Boolean = true) {
@@ -11109,8 +11208,12 @@ class MainActivity : Activity() {
     private fun scheduleTransferActions(kind: ScheduleTransferKind): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(actionButton(languageText("Exporter", "تصدير")) { exportSchedule(kind) }, LinearLayout.LayoutParams(0, dp(50), 1f))
-            addView(actionButton(languageText("Importer", "استيراد")) { importSchedule(kind) }, marginWeightParams(8, 1f))
+            addView(actionButton(languageText("Exporter", "تصدير")) { exportSchedule(kind) }.apply {
+                applyHalfButtonStyle()
+            }, LinearLayout.LayoutParams(0, dp(50), 1f))
+            addView(actionButton(languageText("Importer", "استيراد")) { importSchedule(kind) }.apply {
+                applyHalfButtonStyle()
+            }, marginWeightParams(8, 1f))
         }
 
     private fun scheduleTransferRequestCode(kind: ScheduleTransferKind, importing: Boolean): Int =
@@ -11594,13 +11697,10 @@ class MainActivity : Activity() {
                 )
                 labels.addAll(choices.map(::deferredCaseChoiceLabel))
                 val selector = Spinner(this@MainActivity, Spinner.MODE_DROPDOWN).apply {
-                    adapter = ArrayAdapter(
-                        this@MainActivity,
-                        android.R.layout.simple_spinner_item,
-                        labels
-                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    adapter = choiceAdapter(labels)
                     setPadding(dp(8), dp(4), dp(8), dp(4))
                     backgroundTintList = ColorStateList.valueOf(ink)
+                    setPopupBackgroundDrawable(roundedSurface(popupGreen))
                     val matchingChoice = choices.indexOfFirst { choice ->
                         if (deferredCase.caseKey.isNotBlank()) {
                             choice.key == deferredCase.caseKey
@@ -12550,14 +12650,7 @@ class MainActivity : Activity() {
         background = roundedSurface(accentColor())
     }
 
-    private fun choiceAdapter(values: List<String>): ArrayAdapter<String> = object : ArrayAdapter<String>(this, android.R.layout.simple_dropdown_item_1line, values) {
-        override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
-            val item = super.getView(position, convertView, parent) as TextView
-            item.gravity = Gravity.CENTER
-            item.setTextColor(ink)
-            return item
-        }
-    }
+    private fun choiceAdapter(values: List<String>): ArrayAdapter<String> = themedDropdownAdapter(values)
 
     private fun canonicalAccusedStatus(value: String): String = when (value.trim().lowercase(Locale.ROOT)) {
         "موقوف", "m", "détenu", "detenu" -> "موقوف"
@@ -12641,6 +12734,7 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
         setTextColor(ink)
         setHintTextColor(muted)
+        setDropDownBackgroundDrawable(roundedSurface(popupGreen))
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
@@ -12793,6 +12887,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             val modes = if (currentLanguage() == LANG_FR) listOf("Tous les 15 jours", "Toute la journée") else listOf("كل 15 يوم", "طيلة اليوم")
             setAdapter(choiceAdapter(modes))
+            setDropDownBackgroundDrawable(roundedSurface(popupGreen))
             threshold = 0
             setOnClickListener { if (scheduleEditing) showDropDown() }
         }
@@ -12845,6 +12940,7 @@ class MainActivity : Activity() {
         setText(displayScheduleType(value), false)
         val typeAdapter = choiceAdapter(options)
         setAdapter(typeAdapter)
+        setDropDownBackgroundDrawable(roundedSurface(popupGreen))
         threshold = 0
         inputType = InputType.TYPE_NULL
         isFocusable = false
@@ -12892,6 +12988,7 @@ class MainActivity : Activity() {
         setText(visibleRoom, false)
         val rooms = if (currentLanguage() == LANG_FR) listOf("Salle 1", "Salle 2", "Salle 3", "Salle 4", "Bureau du président du tribunal", "Bureau du président du conseil") else listOf("القاعة 1", "القاعة 2", "القاعة 3", "القاعة 4", "مكتب رئيس المحكمة", "مكتب رئيس المجلس")
         setAdapter(choiceAdapter(rooms))
+        setDropDownBackgroundDrawable(roundedSurface(popupGreen))
         threshold = 0
         inputType = InputType.TYPE_NULL
         isFocusable = false
@@ -14073,7 +14170,7 @@ class MainActivity : Activity() {
         currentPage = "clients"
         val content = pageContent("Clients", "زبائن")
         val clientList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(searchBar(languageText("Rechercher par nom ou téléphone", "بحث"), languageText("Rechercher", "بحث")) { query ->
+        content.addView(searchBar(languageText("Rechercher par nom, numéro ou téléphone", "بحث بالاسم أو الرقم أو الهاتف"), languageText("Rechercher", "بحث")) { query ->
             renderClientList(clientList, query)
         }, marginParams(0, 0, 0, 16))
         content.addView(clientList)
@@ -14083,16 +14180,29 @@ class MainActivity : Activity() {
 
     private fun renderClientList(container: LinearLayout, query: String) {
         container.removeAllViews()
-        val normalized = query.trim().lowercase()
         allClientNames().filter { client ->
-            normalized.isBlank() ||
-                client.contains(normalized, ignoreCase = true) ||
-                caseRecords.filter { caseClients(it).contains(client) }.any { record ->
-                    caseClientPhones(record, caseClients(record).indexOf(client)).contains(normalized, ignoreCase = true)
-                } ||
-                complaintRecords.filter { complaintClients(it).contains(client) }.any { complaint ->
-                    complaintClientPhone(complaint, complaintClients(complaint).indexOf(client)).contains(normalized, ignoreCase = true)
-                }
+            val fields = mutableListOf(client, displayClientName(client), clientNumber(client))
+            caseRecords.filter { client in caseClients(it) }.forEach { record ->
+                val index = caseClients(record).indexOf(client)
+                fields += listOf(
+                    caseClientPhones(record, index),
+                    caseClientEmail(record, index),
+                    record.title,
+                    record.number,
+                    record.year
+                )
+            }
+            complaintRecords.filter { client in complaintClients(it) }.forEach { complaint ->
+                val index = complaintClients(complaint).indexOf(client)
+                fields += listOf(
+                    complaintClientPhone(complaint, index),
+                    complaintClientEmail(complaint, index),
+                    complaint.title,
+                    complaint.number,
+                    complaint.year
+                )
+            }
+            SearchMatcher.matches(query, fields)
         }.forEach { client ->
             container.addView(Button(this).apply {
                 text = "${clientNumber(client)} · ${displayClientName(client)}"
@@ -14117,6 +14227,8 @@ class MainActivity : Activity() {
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             background = roundedSurface(inputGreen)
+            setTextColor(ink)
+            setHintTextColor(muted)
             setPadding(dp(12), dp(4), dp(12), dp(4))
             iconAsset("search", currentPage)?.let { setCompoundDrawablesWithIntrinsicBounds(it, null, null, null) }
                 ?: setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_search, 0, 0, 0)
@@ -14136,24 +14248,48 @@ class MainActivity : Activity() {
     }
 
     private fun matchesSearch(record: CaseRecord, query: String): Boolean {
-        val normalized = query.trim().lowercase()
-        if (normalized.isBlank()) return true
-        val searchableFields = listOf(record.client, record.title, record.number, record.indexNumber, displayCaseNumber(record), record.adverse)
-        return searchableFields.any { field ->
-            val normalizedField = field.lowercase()
-            normalizedField.contains(normalized) || normalizedField.split(Regex("\\s+|[/.-]")).any { it.startsWith(normalized) }
+        val searchableFields = mutableListOf(
+            record.client,
+            record.title,
+            record.number,
+            record.year,
+            record.indexNumber,
+            record.indexYear,
+            displayCaseNumber(record),
+            record.adverse,
+            record.phone,
+            record.clientEmail,
+            record.hearingDate,
+            upcomingDate(record),
+            record.jurisdiction,
+            record.type,
+            record.lawyer,
+            record.address
+        )
+        caseClients(record).forEachIndexed { index, client ->
+            searchableFields += listOf(
+                client,
+                displayClientName(client),
+                clientNumber(client),
+                caseClientPhones(record, index),
+                caseClientEmail(record, index)
+            )
         }
+        return SearchMatcher.matches(query, searchableFields)
     }
 
     private fun renderSearchResults(container: LinearLayout, query: String) {
         container.removeAllViews()
         if (query.trim().isBlank()) return
         val records = caseRecords.filter { matchesSearch(it, query) }
-        if (records.isEmpty()) {
+        val complaints = complaintRecords.filter { matchesComplaintSearch(it, query) }
+        if (records.isEmpty() && complaints.isEmpty()) {
             container.addView(bilingualLabel("Aucun résultat", "لا توجد نتائج", 15, muted, false))
             return
         }
-        container.addView(bilingualLabel("Résultats de recherche", "نتائج البحث", 17, green, true), marginParams(0, 0, 0, 8))
+        if (records.isNotEmpty()) {
+            container.addView(bilingualLabel("Dossiers", "الملفات", 17, green, true), marginParams(0, 0, 0, 8))
+        }
         records.forEach { record ->
             container.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -14167,6 +14303,24 @@ class MainActivity : Activity() {
                 addView(label(displayAdverseName(record), 18, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 addView(label(upcomingDate(record), 17, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
                 setOnClickListener { openCaseDetails(record) }
+            }, marginParams(0, 0, 0, 8))
+        }
+        if (complaints.isNotEmpty()) {
+            container.addView(bilingualLabel("Plaintes", "الشكاوى", 17, green, true), marginParams(0, 8, 0, 8))
+        }
+        complaints.forEach { complaint ->
+            container.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(18), dp(16), dp(18), dp(16))
+                background = roundedSurface(popupGreen)
+                elevation = dp(2).toFloat()
+                addView(label(complaint.title.ifBlank { "Plainte" }, 20, ink, true).apply { gravity = Gravity.CENTER })
+                addView(complaintNumberRow(complaint), marginParams(0, 4, 0, 0))
+                addView(label(displayClientName(complaint.client), 18, muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
+                addView(label(displayComplaintAdverse(complaint.adverse), 18, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
+                addView(label(complaintLatestProcedureDate(complaint), 17, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 8, 0, 0))
+                setOnClickListener { openComplaintDetails(complaint) }
             }, marginParams(0, 0, 0, 8))
         }
     }
@@ -16082,7 +16236,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(4), dp(12), dp(4))
             addTextChangedListener(simpleTextWatcher {
                 val suggestions = previousArticleSuggestions(text.toString())
-                setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, suggestions))
+                setAdapter(themedDropdownAdapter(suggestions))
                 if (suggestions.isNotEmpty()) showDropDown()
             })
         }
