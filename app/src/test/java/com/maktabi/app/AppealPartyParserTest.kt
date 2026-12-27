@@ -21,4 +21,24 @@ class AppealPartyParserTest {
             parties
         )
     }
+
+    @Test
+    fun preservesCivilParticipantPositionAcrossGroupingAndParsing() {
+        val party = AppealParty(
+            name = "Accused",
+            role = "appellant",
+            position = "Responsable civil    مسؤول مدني"
+        )
+
+        val encoded = AppealPartyParser.groupByRole(
+            listOf(party),
+            appellantLabel = "Appelant",
+            respondentLabel = "Intimé"
+        ).appellants.single()
+
+        assertEquals(
+            listOf(party),
+            AppealPartyParser.parse(encoded, "respondent")
+        )
+    }
 }

@@ -51,6 +51,7 @@ fun releaseCertificateSha256(): String {
 
 dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
@@ -67,8 +68,8 @@ android {
         applicationId = "com.maktabi1"
         minSdk = 26
         targetSdk = 34
-        versionCode = 75
-        versionName = "3.7.33"
+        versionCode = 76
+        versionName = "3.7.34"
     }
 
     signingConfigs {

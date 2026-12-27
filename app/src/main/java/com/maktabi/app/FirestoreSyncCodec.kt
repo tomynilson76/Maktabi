@@ -13,7 +13,7 @@ internal object FirestoreSyncCodec {
         "syncFileMap"
     )
     val sensitiveLocalKeys = setOf("digitalPlatformPassword")
-    private val fileBackedKeys = setOf("caseAttachments", "lawDocuments", "sharedPosts", "customTopBackground")
+    private val fileBackedKeys = setOf("caseAttachments", "complaintAttachments", "lawDocuments", "sharedPosts", "customTopBackground")
     val pausedFileKeys = if (FILE_SYNC_ENABLED) emptySet() else fileBackedKeys
     val excludedPreferenceKeys = localOnlyKeys + sensitiveLocalKeys + pausedFileKeys
     private val localFileReference = Regex("""(?:content|internal|file)://""")

@@ -315,9 +315,74 @@ fun Context.displayChoice(bilingual: String): String {
             val first = parts[0].trim()
             if (first.any { it in '\u0600'..'\u06FF' }) first else first
         }
+        lang == LANG_FR && parts.size == 1 -> frenchLegacyChoice(parts[0].trim())
         else -> bilingual
     }
 }
+
+private val frenchLegacyChoices = mapOf(
+    "مجلس" to "Cour",
+    "محكمة" to "Tribunal",
+    "محكمة عليا" to "Cour suprême",
+    "محكمة إدارية" to "Tribunal Administratif",
+    "محكمة الاستئناف إداري" to "Cour Administrative d'appel",
+    "محكمة الجنايات الابتدائية" to "Tribunal criminel de première instance",
+    "محكمة الجنايات الاستئنافية" to "Tribunal criminel d'appel",
+    "محكمة الجنايات الاستئنافية الإضافية" to "Tribunal criminel d'appel supplémentaire",
+    "مجلس الدولة" to "Conseil d'état",
+    "شؤون الأسرة" to "Affaires familiales",
+    "استعجالي عادي" to "Référé ordinaire",
+    "استعجالي شؤون الأسرة" to "Référé familial",
+    "استعجالي تجاري" to "Référé commercial",
+    "استعجالي اجتماعي" to "Référé social",
+    "مدني" to "Civil",
+    "عقاري" to "Immobilier",
+    "أحوال شخصية" to "État civil",
+    "أحوال شخصية1" to "État civil 1",
+    "أحوال شخصية2" to "État civil 2",
+    "اجتماعي" to "Social",
+    "استعجالي" to "Référé",
+    "مخالفات" to "Contraventions",
+    "جنح" to "Délits",
+    "جنح1" to "Délits 1",
+    "جنح2" to "Délits 2",
+    "جنح3" to "Délits 3",
+    "جنح4" to "Délits 4",
+    "تجاري" to "Commercial",
+    "جنايات" to "Criminel",
+    "أحداث" to "Mineurs",
+    "إداري" to "Administratif",
+    "بيوع عقارية" to "Ventes immobilières",
+    "اشكالات التنفيذ" to "Difficultés d'exécution",
+    "غرفة الاتهام" to "Chambre d'accusation",
+    "تطبيق العقوبات" to "Application des peines",
+    "بحري" to "Maritime",
+    "استدعاء مباشر" to "Convocation directe",
+    "مثول فوري" to "Comparution immédiate",
+    "تحقيق" to "Instruction",
+    "غير ذلك" to "Autres",
+    "شاكي" to "Plaignant",
+    "مشتكى منه" to "Mis en cause",
+    "متهم" to "Accusé",
+    "ضحية" to "Victime",
+    "مسؤول مدني" to "Responsable civil",
+    "طرف مدني" to "Partie civile",
+    "لإعلان تأسيس" to "Constitution",
+    "جواب الخصم" to "Réponse de la partie adverse",
+    "جوابنا" to "Notre réponse",
+    "لإرفاق التكليف بالحضور" to "Joindre la citation",
+    "للتكليف بالحضور" to "Joindre la citation",
+    "لإرفاق ملف الموضوع" to "Joindre le dossier",
+    "للمرافعة" to "Plaidoirie",
+    "في التقرير" to "Rapport",
+    "للمداولة" to "Délibération",
+    "للمعارضة" to "Opposition",
+    "لسحب التأسيس" to "Retrait de constitution",
+    "لنفس الغرض" to "Même motif",
+    "لسبب آخر" to "Autre raison"
+)
+
+private fun frenchLegacyChoice(value: String): String = frenchLegacyChoices[value] ?: value
 
 val ViewGroup.children: Sequence<View>
     get() = sequence {

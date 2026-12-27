@@ -10,6 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.content.ContentValues
+import android.provider.MediaStore
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -47,6 +52,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.RectF
+import android.graphics.pdf.PdfDocument
 import android.util.Base64
 import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
@@ -87,6 +93,10 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
 import java.io.FileInputStream
 import java.security.SecureRandom
@@ -303,7 +313,7 @@ class MainActivity : Activity() {
             addView(actions, LinearLayout.LayoutParams(-1, dp(56)))
         }
         val dialog = PopupDialogBuilder(this)
-            .setTitle(languageText("Informations de la case", "معلومات القضية"))
+            .setTitle(languageText("Informations du dossier", "معلومات القضية"))
             .setView(dialogContent)
             .create()
         dialog.setOnShowListener {
@@ -367,6 +377,7 @@ class MainActivity : Activity() {
     private val recoursAudiences = mutableListOf<RecoursAudience>()
     private val caseUpdates = mutableMapOf<String, MutableList<CaseUpdate>>()
     private val caseAttachments = mutableMapOf<String, MutableList<CaseAttachment>>()
+    private val complaintAttachments = mutableMapOf<String, MutableList<CaseAttachment>>()
     private val caseNotes = mutableMapOf<String, String>()
     private val caseReminders = mutableMapOf<String, Reminder>()
     private val recoursAudienceUpdates = mutableMapOf<String, MutableList<CaseUpdate>>()
@@ -431,6 +442,7 @@ class MainActivity : Activity() {
     private var selectedRecoursAudience: RecoursAudience? = null
     private var selectedRecoursTab = 0
     private var pendingAttachment: CaseAttachment? = null
+    private var pendingCameraUri: Uri? = null
     private var pendingCallNumber: String? = null
     private var lastBackPressAt = 0L
     private val authAccount: SharedPreferences by lazy { getSharedPreferences("maktabi_auth", MODE_PRIVATE) }
@@ -520,6 +532,9 @@ class MainActivity : Activity() {
     private val adminSentNotifications = mutableListOf<InAppNotification>()
     private val adminHiddenNotificationIds = mutableSetOf<String>()
     private var dashboardNotificationBell: java.lang.ref.WeakReference<FrameLayout>? = null
+    private var dashboardConnectivityIndicator: View? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var connectivityCallback: ConnectivityManager.NetworkCallback? = null
     private var activeNotificationSendDialog: AlertDialog? = null
     private var lastNotificationOptInSync: Pair<String, Boolean>? = null
 
@@ -585,9 +600,63 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        connectivityManager = manager
+        updateConnectivityIndicator(isOnline(manager))
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = refreshConnectivityIndicator()
+            override fun onLost(network: Network) = refreshConnectivityIndicator()
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+                refreshConnectivityIndicator()
+        }
+        connectivityCallback = callback
+        manager.registerDefaultNetworkCallback(callback)
+    }
+
+    override fun onStop() {
+        connectivityCallback?.let { callback ->
+            connectivityManager?.unregisterNetworkCallback(callback)
+        }
+        connectivityCallback = null
+        connectivityManager = null
+        super.onStop()
+    }
+
     override fun onDestroy() {
         stopFirestoreAccountSync()
         super.onDestroy()
+    }
+
+    private fun isOnline(manager: ConnectivityManager): Boolean {
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun refreshConnectivityIndicator() {
+        val manager = connectivityManager ?: return
+        runOnUiThread {
+            val online = isOnline(manager)
+            updateConnectivityIndicator(online)
+            if (online && isUserLoggedIn() && currentPage != "email_verification") {
+                refreshAccountAccess {}
+            }
+        }
+    }
+
+    private fun updateConnectivityIndicator(online: Boolean) {
+        dashboardConnectivityIndicator?.let { indicator ->
+            (indicator.background as? GradientDrawable)?.setColor(
+                if (online) Color.rgb(38, 166, 91) else Color.rgb(211, 59, 59)
+            )
+            indicator.contentDescription = languageText(
+                if (online) "Online" else "Offline",
+                if (online) "متصل بالإنترنت" else "غير متصل بالإنترنت"
+            )
+        }
     }
 
     private fun assetCandidates(baseName: String, locationHint: String? = null): List<String> {
@@ -777,7 +846,10 @@ class MainActivity : Activity() {
     override fun setContentView(view: View) {
         if (isUserLoggedIn() &&
             !hasFullAccess &&
-            currentPage !in setOf("dashboard", "profile", "activation", "email_verification", "welcome", "register")
+            currentPage !in setOf(
+                "dashboard", "profile", "activation", "email_verification", "welcome", "register",
+                "about", "notifications"
+            )
         ) {
             currentPage = "dashboard"
             pageHistory.clear()
@@ -1348,7 +1420,7 @@ class MainActivity : Activity() {
         val legacyAccount = getSharedPreferences("maktabi_account", MODE_PRIVATE)
         if (!userAccount.contains("cases") && legacyAccount.getString("email", "").equals(email.trim(), true)) {
             val editor = userAccount.edit()
-            listOf("cases", "updates", "caseAttachments", "lawDocuments", "sharedPosts", "workSchedule", "tribunalSchedule", "criminalSchedule", "activityReminders", "first", "last", "email", "phone", "photo", "impots", "casnos", "subscriptions", "rent", "impotsStartDate", "casnosStartDate", "subscriptionsStartDate", "rentStartDate", "impotsPayments", "casnosPayments", "subscriptionsPayments", "rentPayments", "lawyerCategory", "professionalCardNumber", "digitalPlatformUsername", "oathDate", "textScale", "facebookConsent").forEach { name ->
+            listOf("cases", "updates", "caseAttachments", "complaintAttachments", "lawDocuments", "sharedPosts", "workSchedule", "tribunalSchedule", "criminalSchedule", "activityReminders", "first", "last", "email", "phone", "photo", "impots", "casnos", "subscriptions", "rent", "impotsStartDate", "casnosStartDate", "subscriptionsStartDate", "rentStartDate", "impotsPayments", "casnosPayments", "subscriptionsPayments", "rentPayments", "lawyerCategory", "professionalCardNumber", "digitalPlatformUsername", "oathDate", "textScale", "facebookConsent").forEach { name ->
                 if (legacyAccount.contains(name)) {
                     when (legacyAccount.all[name]) {
                         is String -> editor.putString(name, legacyAccount.getString(name, ""))
@@ -1360,6 +1432,7 @@ class MainActivity : Activity() {
             editor.apply()
         }
         account = userAccount
+        account.edit().putString("email", email.trim()).apply()
         migrateLegacyDigitalPlatformPassword()
         if (legacyAccount.getString("email", "").equals(email.trim(), true)) {
             migrateLegacyDigitalPlatformPassword(legacyAccount)
@@ -1464,7 +1537,45 @@ class MainActivity : Activity() {
         archivedCases = caseRecords.count { it.disposed }
         hearingCount = caseRecords.count { !it.disposed && (it.hearingDate.isNotBlank() || caseUpdates[caseKey(it)].orEmpty().isNotEmpty()) }
         clientCount = caseRecords.flatMap { caseClients(it) }.distinct().count()
+        mergeDuplicatePayments()
         paymentCount = payments.size
+    }
+
+    private fun Payment.matchesPaymentTarget(other: Payment): Boolean =
+        client == other.client &&
+            caseNumber == other.caseNumber &&
+            caseYear == other.caseYear &&
+            indexNumber == other.indexNumber &&
+            indexYear == other.indexYear &&
+            isComplaint == other.isComplaint
+
+    private fun mergePayments(existing: Payment, added: Payment): Payment {
+        val existingPaid = existing.paidAmounts.mapIndexed { index, amount ->
+            amount to existing.paidDates.getOrNull(index).orEmpty()
+        }
+        val addedPaid = added.paidAmounts.mapIndexed { index, amount ->
+            amount to added.paidDates.getOrNull(index).orEmpty()
+        }
+        val paidEntries = existingPaid + addedPaid
+        return existing.copy(
+            amount = added.amount.takeIf { it > 0L } ?: existing.amount,
+            paidAmounts = paidEntries.map { it.first },
+            paidDates = paidEntries.map { it.second },
+            date = added.date.ifBlank { existing.date },
+            dateForAmount = existing.dateForAmount || added.dateForAmount,
+            dateForPaid = existing.dateForPaid || added.dateForPaid
+        )
+    }
+
+    private fun mergeDuplicatePayments() {
+        val merged = mutableListOf<Payment>()
+        payments.forEach { payment ->
+            val existingIndex = merged.indexOfFirst { it.matchesPaymentTarget(payment) }
+            if (existingIndex == -1) merged.add(payment)
+            else merged[existingIndex] = mergePayments(merged[existingIndex], payment)
+        }
+        payments.clear()
+        payments.addAll(merged)
     }
 
     private fun loadLocalData() {
@@ -2200,13 +2311,34 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 hint = languageText("Email", "بريد إلكتروني")
                 setSingleLine(true)
-                setText(if (account.getBoolean("remember", false)) account.getString("email", "") else "") }
+                setText(if (account.getBoolean("remember", false)) account.getString("email", "") else "")
+            }
+            val savedPassword = if (account.getBoolean("remember", false)) {
+                try {
+                    encryptedLocalCredentials.get("firebase_login_password")
+                } catch (error: Exception) {
+                    android.util.Log.e("MaktabiAuth", "Could not read the saved login password.", error)
+                    toast(languageText("Le mot de passe mémorisé n'a pas pu être lu.", "تعذرت قراءة كلمة المرور المحفوظة."))
+                    null
+                }
+            } else null
             val password = EditText(this@MainActivity).apply {
                 gravity = Gravity.CENTER
                 hint = languageText("Mot de passe", "كلمة المرور");
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 setSingleLine(true)
+                setText(savedPassword.orEmpty())
             }
+            email.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    val rememberedEmail = account.getString("email", "").orEmpty()
+                    if (savedPassword != null && !s.toString().trim().equals(rememberedEmail, true)) {
+                        password.text.clear()
+                    }
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
             val remember = CheckBox(this@MainActivity).apply {
                 isChecked = account.getBoolean("remember", false)
                 background = null
@@ -2242,7 +2374,14 @@ class MainActivity : Activity() {
                     } else {
                         firebaseAuth.signInWithEmailAndPassword(emailText, passwordText)
                             .addOnSuccessListener {
-                                authAccount.edit().putString("email", emailText).remove("password").putBoolean("remember", remember.isChecked).apply()
+                                authAccount.edit().putString("email", emailText).putBoolean("remember", remember.isChecked).apply()
+                                try {
+                                    if (remember.isChecked) encryptedLocalCredentials.put("firebase_login_password", passwordText)
+                                    else encryptedLocalCredentials.put("firebase_login_password", "")
+                                } catch (error: Exception) {
+                                    android.util.Log.e("MaktabiAuth", "Could not update the saved login password.", error)
+                                    toast(languageText("La connexion est réussie, mais le mot de passe mémorisé n'a pas pu être mis à jour.", "تم تسجيل الدخول، لكن تعذر تحديث كلمة المرور المحفوظة."))
+                                }
                                 useUserAccount(emailText)
                                 loadLocalData()
                                 refreshAccountAccess {
@@ -2526,9 +2665,9 @@ class MainActivity : Activity() {
             background = roundedSurface(popupGreen)
         }
         container.addView(bilingualLabel("Graphique des honoraires", "المخطط البياني للأتعاب", 18, ink, true))
-        val dayButton = actionButton(languageText("Daily", "يومي")) {}
-        val monthButton = actionButton(languageText("Monthly", "شهري")) {}
-        val yearButton = actionButton(languageText("Yearly", "سنوي")) {}
+        val dayButton = actionButton(languageText("Par Jour", "يومي")) {}
+        val monthButton = actionButton(languageText("Mensuelle", "شهري")) {}
+        val yearButton = actionButton(languageText("Annuelle", "سنوي")) {}
         val dateButton = actionButton("") {}
         val currentLabel = label("", 14, muted, false)
         val currentAmount = label("", 17, ink, true)
@@ -2544,9 +2683,9 @@ class MainActivity : Activity() {
         fun updateChart() {
             val comparison = ProfileFinance.comparison(entries, yearly, selectedDate.time, profileLocale(), daily)
             val numberFormat = NumberFormat.getNumberInstance(profileLocale())
-            currentLabel.text = "${languageText("Selected period", "الفترة المحددة")} · ${comparison.currentLabel}"
+            currentLabel.text = "${languageText("Periode Selectionee", "الفترة المحددة")} · ${comparison.currentLabel}"
             currentAmount.text = "${numberFormat.format(comparison.currentAmount)} ${languageText("DA", "دج")}"
-            previousLabel.text = "${languageText("Previous period", "الفترة السابقة")} · ${comparison.previousLabel}"
+            previousLabel.text = "${languageText("Periode Precedente", "الفترة السابقة")} · ${comparison.previousLabel}"
             previousAmount.text = "${numberFormat.format(comparison.previousAmount)} ${languageText("DA", "دج")}"
             direction.text = when (comparison.direction) {
                 1 -> "↑"
@@ -2670,7 +2809,7 @@ class MainActivity : Activity() {
                     )
                     addView(
                         bilingualLabel(
-                            if (ProfileFinance.isYearlyExpense(key)) "Yearly" else "Monthly",
+                            if (ProfileFinance.isYearlyExpense(key)) "Annuelle" else "mensuelle",
                             if (ProfileFinance.isYearlyExpense(key)) "سنوي" else "شهري",
                             13,
                             muted,
@@ -2678,7 +2817,7 @@ class MainActivity : Activity() {
                         ),
                         marginParams(0, 2, 0, 0)
                     )
-                    addView(bilingualLabel("Remaining total", "المجموع المتبقي", 13, muted, false), marginParams(0, 6, 0, 0))
+                    addView(bilingualLabel("Total Restant", "المجموع المتبقي", 13, muted, false), marginParams(0, 6, 0, 0))
                     addView(
                         label(balance?.let(::formatProfileAmount) ?: "—", 17, ink, true),
                         marginParams(0, 2, 0, 0)
@@ -2854,14 +2993,14 @@ class MainActivity : Activity() {
                 startDate,
                 ProfileExpensePaymentState(paidPeriods, otherPayments)
             )
-            balanceLabel.text = "${languageText("Remaining total", "المجموع المتبقي")}: ${balance?.let(::formatProfileAmount) ?: "—"}"
+            balanceLabel.text = "${languageText("Total Restant", "المجموع المتبقي")}: ${balance?.let(::formatProfileAmount) ?: "—"}"
         }
         refreshBalance()
         val dialog = AlertDialog.Builder(this)
             .setTitle(languageText(labels.first, labels.second))
             .setView(ScrollView(this).apply { addView(content) })
             .setPositiveButton(languageText("Save", "حفظ"), null)
-            .setNegativeButton(languageText("Cancel", "إلغاء"), null)
+            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
             .create()
         dialog.setOnShowListener {
             styleTheme2Dialog(dialog)
@@ -2953,8 +3092,8 @@ class MainActivity : Activity() {
     private fun lawyerCategoryLabel(category: String): String = when (category) {
         "council" -> languageText("Avocat agréé auprès du conseil", "محام معتمد لدى المجلس")
         "supreme" -> languageText(
-            "Avocat agréé auprès du Conseil d'État et de la Cour suprême",
-            "محام معتمد لدى مجلس الدولة و المحكمة العليا"
+            "Avocat agréé auprès du la Cour suprême et Conseil d'État",
+            "محام معتمد لدى المحكمة العليا و مدلس الدولة"
         )
         else -> "—"
     }
@@ -2964,7 +3103,8 @@ class MainActivity : Activity() {
         currentPage = "profile"
         val first = account.getString("first", "") ?: ""
         val last = account.getString("last", "") ?: ""
-        val email = account.getString("email", "") ?: ""
+        val email = firebaseAuth.currentUser?.email?.trim().orEmpty()
+            .ifBlank { account.getString("email", "").orEmpty() }
         val phone = account.getString("phone", "") ?: ""
         val gender = account.getString("gender", "") ?: ""
         val impots = account.getString("impots", "") ?: ""
@@ -3001,18 +3141,18 @@ class MainActivity : Activity() {
                 addView(label("$first $last", 24, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 0, 0, 8))
                 addView(profileRow("Email", "البريد الإلكتروني", email), marginParams(0, 4, 0, 4))
                 addView(profileRow("Téléphone", "الهاتف", phone), marginParams(0, 4, 0, 20))
-                addView(bilingualLabel("Professional information", "المعلومات المهنية", 16, ink, true), marginParams(0, 0, 0, 6))
-                addView(profileRow("Professional status", "الصفة المهنية", lawyerCategoryLabel(lawyerCategory)), marginParams(0, 4, 0, 4))
-                addView(profileRow("Professional card number", "رقم البطاقة المهنية", professionalCardNumber.ifBlank { "—" }), marginParams(0, 4, 0, 4))
-                addView(profileRow("Digital platform username", "اسم المستخدم للأرضية الرقمية", digitalPlatformUsername.ifBlank { "—" }), marginParams(0, 4, 0, 4))
+                addView(bilingualLabel("Informations Professionelles", "المعلومات المهنية", 16, ink, true), marginParams(0, 0, 0, 6))
+                addView(profileRow("Statut Professionel", "الصفة المهنية", lawyerCategoryLabel(lawyerCategory)), marginParams(0, 4, 0, 4))
+                addView(profileRow("Nemuro de Carte Professionelle", "رقم البطاقة المهنية", professionalCardNumber.ifBlank { "—" }), marginParams(0, 4, 0, 4))
+                addView(profileRow("Nom de Plateforme Numérique", "اسم المستخدم للأرضية الرقمية", digitalPlatformUsername.ifBlank { "—" }), marginParams(0, 4, 0, 4))
                 addView(profileRow(
-                    "Digital platform password",
+                    "Mot de Passe du Plateforme Numérique",
                     "كلمة المرور للأرضية الرقمية",
                     if (digitalPlatformPassword.isBlank()) "—" else "••••••••"
                 ), marginParams(0, 4, 0, 4))
                 addView(
                     profileRow(
-                        "Date of oath",
+                        "date de la prestation de serment",
                         "تاريخ أداء اليمين",
                         oathDate.takeIf { it.isNotBlank() }?.let(::displayProfileDate) ?: "—"
                     ),
@@ -3066,6 +3206,10 @@ class MainActivity : Activity() {
                 profileImage.setImageResource(if (isFemale) R.drawable.femalelogo else R.drawable.manlogo)
             }
             emailInput.isEnabled = false
+            emailInput.isFocusable = false
+            emailInput.isFocusableInTouchMode = false
+            emailInput.setTextColor(ink)
+            emailInput.setHintTextColor(muted)
             val impotsInput = EditText(this).apply {
                 hint = languageText("Impôts", "الضرائب")
                 setText(impots)
@@ -3247,7 +3391,8 @@ class MainActivity : Activity() {
                                 account.edit()
                                     .putString("first", firstInput.text.toString().trim())
                                     .putString("last", lastInput.text.toString().trim())
-                                    .putString("email", emailInput.text.toString().trim())
+                                    .putString("email", firebaseAuth.currentUser?.email?.trim()
+                                        ?: emailInput.text.toString().trim())
                                     .putString("phone", phoneInput.text.toString())
                                     .putString("gender", selectedGender)
                                     .putString("lawyerCategory", selectedLawyerCategory)
@@ -3592,6 +3737,39 @@ class MainActivity : Activity() {
             }
             return
         }
+        if (requestCode == 805 || requestCode == 806) {
+            val photoUri = pendingCameraUri
+            pendingCameraUri = null
+            if (resultCode == RESULT_OK && photoUri != null) {
+                if (requestCode == 805) {
+                    val record = selectedRecord
+                    if (record != null) showAttachmentTitleDialog(photoUri, record)
+                    else toast(languageText("Impossible d'associer cette photo à un dossier", "تعذر ربط هذه الصورة بالملف"))
+                } else {
+                    val complaint = selectedComplaint
+                    if (complaint != null) saveComplaintAttachment(photoUri, complaint)
+                    else toast(languageText("Impossible d'associer cette photo à la plainte", "تعذر ربط هذه الصورة بالشكوى"))
+                }
+            } else if (photoUri != null) {
+                contentResolver.delete(photoUri, null, null)
+            }
+            return
+        }
+        if (requestCode == 807 || requestCode == 808) {
+            if (resultCode == RESULT_OK && data != null) {
+                saveScannedDocument(requestCode, data)
+            }
+            return
+        }
+        if (requestCode == 803 && resultCode == RESULT_OK && data?.data != null) {
+            val complaint = selectedComplaint
+            if (complaint == null) {
+                toast(languageText("Impossible d'associer ce fichier à la plainte", "تعذر ربط هذا الملف بالشكوى"))
+            } else {
+                saveComplaintAttachment(data.data!!, complaint)
+            }
+            return
+        }
         if (resultCode == RESULT_OK && data?.data != null) {
             if (requestCode == 951) {
                     try {
@@ -3723,7 +3901,7 @@ class MainActivity : Activity() {
         content.addView(actionButton(languageText("Rappel", "تذكير")) { showActivityRemindersPage() }, marginParams(0, 0, 0, 10))
         content.addView(actionButton(languageText("Demandes", "طلبات")) { showDemandesPage() }, marginParams(0, 0, 0, 10))
         content.addView(actionButton(languageText("Takdimati", "تقديمات")) { showTakdimatiPage() }, marginParams(0, 0, 0, 10))
-        content.addView(actionButton(languageText("Plateforme digitale", "الأرضية الرقمية")) { openDigitalPlatform() }, marginParams(0, 0, 0, 10))
+        content.addView(actionButton(languageText("Plateforme Numérique", "الأرضية الرقمية")) { openDigitalPlatform() }, marginParams(0, 0, 0, 10))
         // Facebook card removed
         content.layoutTransition = LayoutTransition().apply {
             setDuration(360)
@@ -3736,11 +3914,45 @@ class MainActivity : Activity() {
         scroll.post { scroll.scrollTo(0, savedDashboardScrollY) }
     }
 
-    private fun header(root: FrameLayout): View = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(20), dp(34), dp(20), dp(14))
-        if (currentPage != "dashboard") {
+    private fun header(root: FrameLayout): View {
+        val menu = ImageButton(this).apply {
+            contentDescription = languageText("Menu", "القائمة")
+            val icon = iconAsset("menu", currentPage)
+            if (icon != null) setImageDrawable(icon) else setImageResource(android.R.drawable.ic_menu_sort_by_size)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            if (icon == null) setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { showMenu(root) }
+        }
+        if (currentPage == "dashboard") {
+            return FrameLayout(this).apply {
+                setPadding(dp(20), dp(34), dp(20), dp(14))
+                val controls = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(notificationBell(), LinearLayout.LayoutParams(dp(48), dp(48)))
+                    addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+                    addView(ImageButton(this@MainActivity).apply {
+                        contentDescription = languageText("Synchroniser", "مزامنة")
+                        setImageResource(android.R.drawable.ic_popup_sync)
+                        setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
+                        background = roundedSurface(Color.TRANSPARENT)
+                        setOnClickListener { synchronizeAccountNow() }
+                    }, LinearLayout.LayoutParams(dp(42), dp(48)).apply { setMargins(0, 0, dp(4), 0) })
+                    addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)))
+                }
+                addView(controls, FrameLayout.LayoutParams(-1, dp(48), Gravity.CENTER_VERTICAL))
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.maktabi_logo)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    startDashboardLogoAnimation(this)
+                }, FrameLayout.LayoutParams(-1, dp(54), Gravity.CENTER))
+            }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(34), dp(20), dp(14))
             addView(ImageButton(this@MainActivity).apply {
                 contentDescription = languageText("Retour", "رجوع")
                 val icon = iconAsset("arrow_back", currentPage) ?: themeAsset("back_icon_case_page")
@@ -3754,44 +3966,18 @@ class MainActivity : Activity() {
                 setBackgroundColor(Color.TRANSPARENT)
                 setOnClickListener { onBackPressed() }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
-        }
-        if (currentPage == "dashboard") {
-            addView(notificationBell(), LinearLayout.LayoutParams(dp(48), dp(48)))
-            addView(ImageView(this@MainActivity).apply {
-                setImageResource(R.drawable.maktabi_logo)
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                startDashboardLogoAnimation(this)
-            }, LinearLayout.LayoutParams(0, dp(54), 1f))
-        } else if (currentPage == "about") {
-            val brand = TextView(this@MainActivity).apply {
-                text = "Maktabi"
-                textSize = 15f
-                setTextColor(ink)
-                typeface = fontTypefaceForLanguage(true, currentLanguage())
+            if (currentPage == "about") {
+                addView(TextView(this@MainActivity).apply {
+                    text = "Maktabi"
+                    textSize = 15f
+                    setTextColor(ink)
+                    typeface = fontTypefaceForLanguage(true, currentLanguage())
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            } else {
+                addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
             }
-            addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        } else {
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
-        val menu = ImageButton(this@MainActivity).apply {
-            contentDescription = languageText("Menu", "القائمة")
-            val icon = iconAsset("menu", currentPage)
-            if (icon != null) setImageDrawable(icon) else setImageResource(android.R.drawable.ic_menu_sort_by_size)
-            gravity = Gravity.CENTER
-            if (icon == null) setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
-            setBackgroundColor(Color.TRANSPARENT)
-            setOnClickListener { showMenu(root) }
-        }
-        if (currentPage == "dashboard") {
-            addView(ImageButton(this@MainActivity).apply {
-                contentDescription = languageText("Synchroniser", "مزامنة")
-                setImageResource(android.R.drawable.ic_popup_sync)
-                setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
-                background = roundedSurface(Color.TRANSPARENT)
-                setOnClickListener { synchronizeAccountNow() }
-            }, LinearLayout.LayoutParams(dp(42), dp(48)).apply { setMargins(0, 0, dp(4), 0) })
-        }
-        addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)))
     }
 
     private fun showNotificationsPage(addToHistory: Boolean = true) {
@@ -3840,11 +4026,14 @@ class MainActivity : Activity() {
                         }
                         addView(heading)
                         if (isAdmin) {
+                            val sender = if (notification.senderEmail.equals(notificationAdminEmail, true)) {
+                                languageText("Admin", "Admin")
+                            } else notification.senderEmail
                             addView(
                                 label(
                                     languageText(
-                                        "De : ${notification.senderEmail}   À : ${notification.recipientEmail}",
-                                        "من: ${notification.senderEmail}   إلى: ${notification.recipientEmail}"
+                                        "De : $sender   À : ${notification.recipientEmail}",
+                                        "من: $sender   إلى: ${notification.recipientEmail}"
                                     ),
                                     13,
                                     muted,
@@ -3862,10 +4051,32 @@ class MainActivity : Activity() {
                                 ),
                                 marginParams(0, 6, 0, 0)
                             )
+                        } else {
+                            addView(
+                                label(
+                                    languageText("De : Admin", "من: Admin"),
+                                    13,
+                                    muted,
+                                    false
+                                ),
+                                marginParams(0, 6, 0, 0)
+                            )
                         }
-                        val messageView = label(notification.message, 15, ink, false)
-                        linkifyNotificationMessage(messageView, notification.message)
-                        addView(messageView, marginParams(0, 8, 0, 0))
+                        val messageRow = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            val messageView = label(notification.message, 15, ink, false)
+                            linkifyNotificationMessage(messageView, notification.message)
+                            addView(messageView, LinearLayout.LayoutParams(0, -2, 1f))
+                            addView(ImageButton(this@MainActivity).apply {
+                                contentDescription = languageText("Copier le texte", "نسخ النص")
+                                setImageDrawable(copyGlyphIcon())
+                                background = roundedSurface(Color.TRANSPARENT)
+                                setPadding(dp(8), dp(8), dp(8), dp(8))
+                                setOnClickListener { copyTextToClipboard(notification.message) }
+                            }, LinearLayout.LayoutParams(dp(42), dp(42)))
+                        }
+                        addView(messageRow, marginParams(0, 8, 0, 0))
                         notification.sentAt?.let {
                             val formatted = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(it)
                             addView(label(formatted, 12, muted, false), marginParams(0, 8, 0, 0))
@@ -3908,21 +4119,34 @@ class MainActivity : Activity() {
                 refreshingAccountAccess = false
                 val currentUser = firebaseAuth.currentUser
                 if (currentUser?.isEmailVerified != true) {
+                    if (currentUser != null) cacheEmailVerification(currentUser.uid, false)
                     hasFullAccess = false
                     showEmailVerificationPage()
                     return@addOnSuccessListener
                 }
+                cacheEmailVerification(currentUser.uid, true)
+                startInAppNotificationListener()
+                requestNotificationPermissionIfNeeded()
+                syncNotificationOptInFromSystemPermission()
                 checkAccountActivation { activated, error ->
-                    hasFullAccess = activated
+                    if (error == null) cacheActivation(currentUser.uid, activated)
+                    hasFullAccess = activated || (error != null && isCachedActivation(currentUser.uid))
                     if (activated) {
                         startFirestoreAccountSync()
-                        syncNotificationOptInFromSystemPermission()
                     }
                     onReady()
                     if (error != null) {
                         showTransientMessage(
-                            "Vérification de l'activation impossible: ${error.localizedMessage ?: "erreur réseau"}",
-                            "تعذر التحقق من التفعيل: ${error.localizedMessage ?: "خطأ في الاتصال"}",
+                            if (hasFullAccess) {
+                                "Mode hors ligne: vos dossiers enregistrés restent disponibles; la synchronisation reprendra avec la connexion."
+                            } else {
+                                "Impossible de vérifier l'activation sans connexion. Vos données locales restent sur cet appareil."
+                            },
+                            if (hasFullAccess) {
+                                "وضع عدم الاتصال: ملفاتك المحفوظة متاحة؛ ستستأنف المزامنة عند عودة الاتصال."
+                            } else {
+                                "تعذر التحقق من التفعيل دون اتصال. بياناتك المحلية ما زالت محفوظة على هذا الجهاز."
+                            },
                             success = false
                         )
                     }
@@ -3930,11 +4154,69 @@ class MainActivity : Activity() {
             }
             .addOnFailureListener { error ->
                 refreshingAccountAccess = false
-                hasFullAccess = false
                 android.util.Log.e("MaktabiAuth", "Could not refresh account email verification.", error)
-                showEmailVerificationPage(error)
+                val cachedVerified = isCachedEmailVerified(user.uid) || user.isEmailVerified
+                if (cachedVerified) cacheEmailVerification(user.uid, true)
+                fun finishOfflineAccess(activated: Boolean) {
+                    val offlineAuthorized = cachedVerified && activated
+                    hasFullAccess = offlineAuthorized
+                    onReady()
+                    showTransientMessage(
+                        if (offlineAuthorized) {
+                            "Connexion indisponible: vos dossiers enregistrés restent accessibles hors ligne."
+                        } else {
+                            "Connexion indisponible: les données restent sur cet appareil; la vérification reprendra avec Internet."
+                        },
+                        if (offlineAuthorized) {
+                            "الاتصال غير متاح: ملفاتك المحفوظة متاحة دون إنترنت."
+                        } else {
+                            "الاتصال غير متاح: بياناتك محفوظة على هذا الجهاز؛ سيُستأنف التحقق عند عودة الإنترنت."
+                        },
+                        success = false
+                    )
+                }
+                if (!cachedVerified || isCachedActivation(user.uid)) {
+                    finishOfflineAccess(isCachedActivation(user.uid))
+                } else {
+                    firestore.collection("maktabiLicenses").document(user.uid).get(Source.CACHE)
+                        .addOnSuccessListener { license ->
+                            val activated = license.getString("uid") == user.uid &&
+                                license.getString("email").equals(user.email, ignoreCase = true)
+                            cacheActivation(user.uid, activated)
+                            finishOfflineAccess(activated)
+                        }
+                        .addOnFailureListener { cacheError ->
+                            android.util.Log.w("MaktabiActivation", "No cached activation record is available offline.", cacheError)
+                            finishOfflineAccess(false)
+                        }
+                }
             }
     }
+
+    private fun cacheEmailVerification(userId: String, verified: Boolean) {
+        val editor = authAccount.edit()
+        if (authAccount.getString("cachedAccessUid", null) != userId) {
+            editor.putBoolean("cachedActivation", false)
+        }
+        editor.putString("cachedAccessUid", userId)
+            .putBoolean("cachedEmailVerified", verified)
+            .apply()
+    }
+
+    private fun cacheActivation(userId: String, activated: Boolean) {
+        authAccount.edit()
+            .putString("cachedAccessUid", userId)
+            .putBoolean("cachedActivation", activated)
+            .apply()
+    }
+
+    private fun isCachedEmailVerified(userId: String): Boolean =
+        authAccount.getString("cachedAccessUid", null) == userId &&
+            authAccount.getBoolean("cachedEmailVerified", false)
+
+    private fun isCachedActivation(userId: String): Boolean =
+        authAccount.getString("cachedAccessUid", null) == userId &&
+            authAccount.getBoolean("cachedActivation", false)
 
     private fun showEmailVerificationPage(error: Exception? = null) {
         currentPage = "email_verification"
@@ -4010,7 +4292,7 @@ class MainActivity : Activity() {
 
     private fun showActivationRequiredDialog() {
         if (hasFullAccess || !isUserLoggedIn()) return
-        PopupDialogBuilder(this)
+        val dialog = PopupDialogBuilder(this)
             .setTitle(languageText("Activation requise", "التفعيل مطلوب"))
             .setMessage(languageText(
                 "Vous devez activer votre compte pour accéder à toutes les fonctionnalités de l'application MAKTABI.",
@@ -4020,7 +4302,22 @@ class MainActivity : Activity() {
             .setPositiveButton(languageText("Saisir le code", "إدخال الرمز")) { _, _ ->
                 showActivationPage()
             }
-            .show()
+            .create()
+        dialog.setOnShowListener {
+            styleTheme2Dialog(dialog)
+            dialog.findViewById<TextView>(android.R.id.message)?.apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                typeface = fontTypefaceForLanguage(false, currentLanguage())
+            }
+            dialog.findViewById<TextView>(resources.getIdentifier("alertTitle", "id", "android"))?.apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                typeface = fontTypefaceForLanguage(true, currentLanguage())
+            }
+            centerDialogButtons(dialog)
+        }
+        dialog.show()
     }
 
     private fun checkAccountActivation(onResult: (Boolean, Exception?) -> Unit) {
@@ -4198,7 +4495,7 @@ class MainActivity : Activity() {
         }
         if (addToHistory && currentPage != "activation_codes") pageHistory.add(currentPage)
         currentPage = "activation_codes"
-        val content = pageContent("Codes d'activation", "رموز التفعيل")
+        val content = pageContent("Codes d'activation", "رمز التفعيل")
         val codeList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(
             bilingualLabel(
@@ -4230,6 +4527,9 @@ class MainActivity : Activity() {
                         setTextColor(ink)
                         setPadding(dp(12), dp(16), dp(12), dp(16))
                         setTextIsSelectable(true)
+                        setOnClickListener {
+                            copyTextToClipboard(code)
+                        }
                     }
                     PopupDialogBuilder(this)
                         .setTitle(languageText("Nouveau code à usage unique", "رمز جديد لمرة واحدة"))
@@ -4274,11 +4574,6 @@ class MainActivity : Activity() {
                 } else {
                     result.documents.forEach { document ->
                         val status = document.getString("status").orEmpty()
-                        val details = if (status == "used") {
-                            "${document.getString("usedByEmail").orEmpty()} · ${document.id}"
-                        } else {
-                            document.id
-                        }
                         container.addView(LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
                             setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -4289,7 +4584,25 @@ class MainActivity : Activity() {
                                 if (status == "used") muted else ink,
                                 true
                             ))
-                            addView(label(details, 13, ink, false), marginParams(0, 4, 0, 0))
+                            if (status == "used") {
+                                addView(
+                                    label(document.getString("usedByEmail").orEmpty(), 13, muted, false),
+                                    marginParams(0, 4, 0, 0)
+                                )
+                            }
+                            addView(LinearLayout(this@MainActivity).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                val codeLabel = label(document.id, 13, ink, false)
+                                codeLabel.setOnClickListener { copyTextToClipboard(document.id) }
+                                addView(codeLabel, LinearLayout.LayoutParams(0, -2, 1f))
+                                addView(ImageButton(this@MainActivity).apply {
+                                    contentDescription = languageText("Copier le code", "نسخ الرمز")
+                                    setImageDrawable(copyGlyphIcon())
+                                    background = roundedSurface(Color.TRANSPARENT)
+                                    setOnClickListener { copyTextToClipboard(document.id) }
+                                }, LinearLayout.LayoutParams(dp(40), dp(40)))
+                            }, marginParams(0, 4, 0, 0))
                         }, marginParams(0, 0, 0, 8))
                     }
                 }
@@ -4752,7 +5065,7 @@ class MainActivity : Activity() {
             addView(label(displayChoice(record.jurisdiction), 17, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 1, 0, 0))
             addView(label(displayChoice(record.type), 17, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 1, 0, 0))
             caseUpdates[caseKey(record)]?.lastOrNull()?.reason?.takeIf { it.isNotBlank() }?.let { reason ->
-                addView(label(reason, 17, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 1, 0, 0))
+                addView(label(displayUpdateReason(reason), 17, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 1, 0, 0))
             }
             addView(compactCountdown(takdimatiCountdown(record).apply { setOnClickListener { showTakdimatiPage() } }), countdownLayoutParams(3))
             setOnClickListener { openCaseDetails(record) }
@@ -5030,8 +5343,8 @@ class MainActivity : Activity() {
                     hearingDate = hearingDateValue,
                     indexNumber = "",
                     indexYear = "",
-                    clientPosition = clientParties.joinToString(" || ") { it.role },
-                    adversePosition = adverseParties.joinToString(" || ") { it.role },
+                    clientPosition = clientParties.joinToString(" || ") { it.position.ifBlank { it.role } },
+                    adversePosition = adverseParties.joinToString(" || ") { it.position.ifBlank { it.role } },
                     wilaya = audience.wilaya.ifBlank { baseCase.wilaya },
                     closedScheduleDate = "",
                     closedJudgeNames = "",
@@ -5203,7 +5516,7 @@ class MainActivity : Activity() {
                     DeadlinePhase.EXPIRED -> {
                         text = languageText(
                             if (audience.appealFilingDate.isBlank()) {
-                                "Deadline expired: file the recours memorandum"
+                                "Delait expire : Repondre"
                             } else {
                                 "Response memorandum deadline expired"
                             },
@@ -5219,7 +5532,7 @@ class MainActivity : Activity() {
                     DeadlinePhase.VERY_SOON -> {
                         text = languageText(
                             if (audience.appealFilingDate.isBlank()) {
-                                "Very soon: file the recours memorandum\n${formatCountdown(remaining)}"
+                                "Tres bientot: Memoire de Recours\n${formatCountdown(remaining)}"
                             } else {
                                 "Very soon: file the response memorandum\n${formatCountdown(remaining)}"
                             },
@@ -5236,7 +5549,7 @@ class MainActivity : Activity() {
                     DeadlinePhase.SOON -> {
                         text = languageText(
                             if (audience.appealFilingDate.isBlank()) {
-                                "Soon: file the recours memorandum\n${formatCountdown(remaining)}"
+                                "Bientot: Memoire de Recours\n${formatCountdown(remaining)}"
                             } else {
                                 "Soon: file the response memorandum\n${formatCountdown(remaining)}"
                             },
@@ -5253,7 +5566,7 @@ class MainActivity : Activity() {
                     DeadlinePhase.ALERT -> {
                         text = languageText(
                             if (audience.appealFilingDate.isBlank()) {
-                                "Reminder: file the recours memorandum\n${formatCountdown(remaining)}"
+                                "Rappel: Memoire de Recours\n${formatCountdown(remaining)}"
                             } else {
                                 "Reminder: file the response memorandum\n${formatCountdown(remaining)}"
                             },
@@ -5613,7 +5926,7 @@ class MainActivity : Activity() {
                             addView(label(displayUpdateReason(reason), 15, gold, true).apply { gravity = Gravity.CENTER }, marginParams(0, 2, 0, 0))
                         }
                     addView(label(
-                        languageText("Until the decision", "إلى غاية الفصل"),
+                        languageText("Jusqu’à la Décision", "إلى غاية الفصل"),
                         14,
                         muted,
                         true
@@ -6339,7 +6652,7 @@ class MainActivity : Activity() {
             .setItems(actions.map { it.first }.toTypedArray()) { _, selected ->
                 actions.getOrNull(selected)?.second?.invoke()
             }
-            .setNegativeButton(languageText("Cancel", "إلغاء"), null)
+            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
             .create()
         dialog.setOnShowListener { styleTheme2Dialog(dialog) }
         dialog.show()
@@ -6366,7 +6679,7 @@ class MainActivity : Activity() {
             .setItems(actions.map { it.first }.toTypedArray()) { _, selected ->
                 actions.getOrNull(selected)?.second?.invoke()
             }
-            .setNegativeButton(languageText("Cancel", "إلغاء"), null)
+            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
             .create()
         dialog.setOnShowListener { styleTheme2Dialog(dialog) }
         dialog.show()
@@ -6732,11 +7045,18 @@ class MainActivity : Activity() {
             if (isAppealWaitingForSchedule && !allowStandaloneOptions) visibility = View.GONE
             if (standaloneProcedure) setText(record.number)
         }
+        val partyPositionOptions = listOf(
+            "Accusé    متهم",
+            "Victime    ضحية",
+            "Responsable civil    مسؤول مدني",
+            "Partie civile    طرف مدني"
+        )
         data class PartyControls(
             val name: AutoCompleteTextView,
             val appellant: CheckBox,
             val respondent: CheckBox,
-            val isClient: Boolean?
+            val isClient: Boolean?,
+            val position: AutoCompleteTextView
         )
         val partyControls = mutableListOf<PartyControls>()
         val partyFieldsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -6744,7 +7064,12 @@ class MainActivity : Activity() {
             .map(String::trim)
             .filter(String::isNotBlank)
             .distinct()
-        fun addPartyField(name: String, isAppellant: Boolean, isClient: Boolean? = null) {
+        fun addPartyField(
+            name: String,
+            isAppellant: Boolean,
+            isClient: Boolean? = null,
+            initialPosition: String = ""
+        ) {
             val partyName = AutoCompleteTextView(this).apply {
                 hint = languageText("Nom de la partie", "اسم الطرف")
                 setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, availablePartyNames))
@@ -6752,6 +7077,18 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 setText(name)
             }
+            val selectedPosition = partyPositionOptions.firstOrNull {
+                normalizeJurisdiction(displayChoice(it)) ==
+                    normalizeJurisdiction(displayChoice(initialPosition))
+            }
+            val positionField = dropdownField(
+                "Qualité de la partie",
+                "صفة الطرف",
+                partyPositionOptions,
+                selectedPosition,
+                useDialogSelection = true
+            ) { }
+            val positionInput = (positionField as LinearLayout).getChildAt(1) as AutoCompleteTextView
             val appellantCheck = CheckBox(this).apply {
                 text = if (isAppeal) languageText("Appelant", "مستأنف") else languageText("Demandeur", "طاعن")
                 isChecked = isAppellant
@@ -6766,8 +7103,9 @@ class MainActivity : Activity() {
             respondentCheck.setOnCheckedChangeListener { _, checked ->
                 if (checked) appellantCheck.isChecked = false
             }
-            partyControls.add(PartyControls(partyName, appellantCheck, respondentCheck, isClient))
+            partyControls.add(PartyControls(partyName, appellantCheck, respondentCheck, isClient, positionInput))
             partyFieldsContainer.addView(styleInput(partyName), marginParams(0, 0, 0, 4))
+            partyFieldsContainer.addView(positionField, marginParams(0, 0, 0, 4))
             partyFieldsContainer.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -6779,9 +7117,23 @@ class MainActivity : Activity() {
             partyControls.clear()
             partyFieldsContainer.removeAllViews()
             sourceCase.client.split(" || ").map(String::trim).filter(String::isNotBlank)
-                .forEach { addPartyField(it, isAppellant = true, isClient = true) }
+                .forEachIndexed { index, name ->
+                    addPartyField(
+                        name,
+                        isAppellant = true,
+                        isClient = true,
+                        initialPosition = sourceCase.clientPosition.split(" || ").getOrNull(index).orEmpty()
+                    )
+                }
             sourceCase.adverse.split(" || ").map(String::trim).filter(String::isNotBlank)
-                .forEach { addPartyField(it, isAppellant = false, isClient = false) }
+                .forEachIndexed { index, name ->
+                    addPartyField(
+                        name,
+                        isAppellant = false,
+                        isClient = false,
+                        initialPosition = sourceCase.adversePosition.split(" || ").getOrNull(index).orEmpty()
+                    )
+                }
             if (partyControls.isEmpty()) addPartyField("", isAppellant = true, isClient = true)
             val clientParties = partyControls.filter { it.isClient == true }
             val opponentParties = partyControls.filter { it.isClient == false }
@@ -6999,15 +7351,21 @@ class MainActivity : Activity() {
                 val selectedParties = mutableListOf<AppealParty>()
                 val appellantRole = if (isAppeal) languageText("Appelant", "مستأنف") else languageText("طاعن", "طاعن")
                 val respondentRole = if (isAppeal) languageText("Intimé", "مستأنف ضده") else languageText("مطعون ضده", "مطعون ضده")
-                fun addSelectedParty(name: String, isAppellant: Boolean) {
+                fun addSelectedParty(name: String, isAppellant: Boolean, positionText: String) {
                     if (name.isNotBlank()) {
-                        selectedParties.add(AppealParty(name, if (isAppellant) "appellant" else "respondent"))
+                        val position = partyPositionOptions.firstOrNull {
+                            displayChoice(it) == positionText
+                        }.orEmpty()
+                        selectedParties.add(
+                            AppealParty(name, if (isAppellant) "appellant" else "respondent", position)
+                        )
                     }
                 }
                 partyControls.forEach { party ->
                     val name = party.name.text?.toString()?.trim().orEmpty()
-                    if (party.appellant.isChecked) addSelectedParty(name, true)
-                    if (party.respondent.isChecked) addSelectedParty(name, false)
+                    val position = party.position.text?.toString()?.trim().orEmpty()
+                    if (party.appellant.isChecked) addSelectedParty(name, true, position)
+                    if (party.respondent.isChecked) addSelectedParty(name, false, position)
                 }
                 val groupedParties = AppealPartyParser.groupByRole(
                     selectedParties,
@@ -7198,8 +7556,13 @@ class MainActivity : Activity() {
             addView(label("${languageText("Client", "الزبون")}: ${displayClientName(clientNames)}", 16, ink, false), marginParams(0, 7, 0, 0))
             addView(label("${languageText("Partie adverse", "الخصم")}: ${displayAdverseName(adverseNames, "", "")}", 16, ink, false), marginParams(0, 7, 0, 0))
             (clientParties + adverseParties).forEach { party ->
+                val role = displayProcedurePartyRole(party.role, isAppeal)
+                val position = party.position.takeIf(String::isNotBlank)
+                    ?.let(::displayCasePosition)
+                    ?.let { " · $it" }
+                    .orEmpty()
                 addView(label(
-                    "${party.name}: ${displayProcedurePartyRole(party.role, isAppeal)}",
+                    "${party.name}: $role$position",
                     15,
                     muted,
                     false
@@ -7384,14 +7747,22 @@ class MainActivity : Activity() {
     }
 
     private fun showRecoursAudienceEditDialog(audience: RecoursAudience) {
+        val originalClientParties = AppealPartyParser.parse(audience.client, "appellant")
+        val originalAdverseParties = AppealPartyParser.parse(audience.adverse, "respondent")
         val caseNumber = EditText(this).apply {
             hint = languageText("Numéro d'affaire (facultatif)", "رقم القضية (اختياري)")
             setText(audience.caseNumber)
             gravity = Gravity.CENTER
         }
         val title = styleInput(EditText(this).apply { hint = languageText("Titre", "عنوان القضية"); setText(audience.title) })
-        val client = styleInput(EditText(this).apply { hint = languageText("Client", "الزبون"); setText(audience.client) })
-        val adverse = styleInput(EditText(this).apply { hint = languageText("Partie adverse", "الخصم"); setText(audience.adverse) })
+        val client = styleInput(EditText(this).apply {
+            hint = languageText("Client", "الزبون")
+            setText(originalClientParties.joinToString(" || ") { it.name })
+        })
+        val adverse = styleInput(EditText(this).apply {
+            hint = languageText("Partie adverse", "الخصم")
+            setText(originalAdverseParties.joinToString(" || ") { it.name })
+        })
         val jurisdiction = styleInput(EditText(this).apply { hint = languageText("Juridiction", "الجهة"); setText(audience.jurisdiction) })
         val type = styleInput(EditText(this).apply { hint = languageText("Type", "النوع"); setText(audience.type) })
         val date = label(audience.startDate, 16, ink, false).apply {
@@ -7429,11 +7800,34 @@ class MainActivity : Activity() {
                 }
                 val index = recoursAudiences.indexOfFirst { it.id == audience.id }
                 if (index >= 0) {
+                    fun editedParties(value: String, original: List<AppealParty>, defaultRole: String): List<AppealParty> =
+                        value.split(" || ").mapIndexedNotNull { partyIndex, name ->
+                            name.trim().takeIf(String::isNotBlank)?.let {
+                                val previous = original.getOrNull(partyIndex)
+                                AppealParty(it, previous?.role ?: defaultRole, previous?.position.orEmpty())
+                            }
+                        }
+                    val appellantLabel = if (audience.isAppeal) {
+                        languageText("Appelant", "مستأنف")
+                    } else {
+                        languageText("Demandeur", "طاعن")
+                    }
+                    val respondentLabel = if (audience.isAppeal) {
+                        languageText("Intimé", "مستأنف ضده")
+                    } else {
+                        languageText("Défendeur", "مطعون ضده")
+                    }
+                    val editedGroups = AppealPartyParser.groupByRole(
+                        editedParties(client.text.toString(), originalClientParties, "appellant") +
+                            editedParties(adverse.text.toString(), originalAdverseParties, "respondent"),
+                        appellantLabel,
+                        respondentLabel
+                    )
                     recoursAudiences[index] = audience.copy(
                         caseNumber = caseNumber.text.toString().trim(),
                         title = title.text.toString().trim(),
-                        client = client.text.toString().trim(),
-                        adverse = adverse.text.toString().trim(),
+                        client = editedGroups.appellants.joinToString(" || "),
+                        adverse = editedGroups.respondents.joinToString(" || "),
                         jurisdiction = jurisdiction.text.toString().trim(),
                         type = type.text.toString().trim(),
                         adverseFirst = "",
@@ -7952,7 +8346,7 @@ class MainActivity : Activity() {
         }
         val deliberationReason = styleInput(AutoCompleteTextView(this).apply {
             hint = languageText("Motif de la délibération", "سبب المداولة")
-            setText("للمداولة")
+            setText(displayChoice("للمداولة"))
             threshold = 0
             setAdapter(ArrayAdapter(
                 this@MainActivity,
@@ -8794,6 +9188,7 @@ class MainActivity : Activity() {
     }
 
     private fun prepareDialogWindow(dialog: AlertDialog, pageHint: String = currentPage.ifBlank { "default" }) {
+        var centeredButtons = false
         dialog.window?.apply {
             setWindowAnimations(R.style.MaktabiDialogWindowAnimation)
             setBackgroundDrawable(themeAsset("popup", pageHint) ?: roundedPopupSurface(menuGreen))
@@ -8804,7 +9199,12 @@ class MainActivity : Activity() {
                     }
                 }
                 clipToOutline = true
-                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> centerDialogTitle(dialog) }
+                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    centerDialogTitle(dialog)
+                    if (!centeredButtons) {
+                        post { centeredButtons = centerDialogButtons(dialog) }
+                    }
+                }
             }
         }
     }
@@ -8826,11 +9226,44 @@ class MainActivity : Activity() {
         button.gravity = Gravity.CENTER
         button.textAlignment = View.TEXT_ALIGNMENT_CENTER
         button.setPadding(dp(12), dp(8), dp(12), dp(8))
-        button.setTextColor(ink)
+        button.setTextColor(if (red) Color.WHITE else ink)
         button.background = if (red) {
-            themeAsset("button_red_cancel", "settings") ?: roundedSurface(Color.rgb(183, 55, 55))
+            roundedSurface(Color.rgb(183, 55, 55))
         }
         else themeAsset("button", "settings") ?: roundedSurface(bottomGreen)
+    }
+
+    private fun centerDialogButtons(dialog: AlertDialog): Boolean {
+        val negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+        val neutral = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        val buttons = listOfNotNull(negative, neutral, positive).filter { it.visibility == View.VISIBLE }
+        when (buttons.size) {
+            1 -> {
+                val type = when (buttons.single()) {
+                    negative -> AlertDialog.BUTTON_NEGATIVE
+                    neutral -> AlertDialog.BUTTON_NEUTRAL
+                    else -> AlertDialog.BUTTON_POSITIVE
+                }
+                centerDialogAction(dialog, type, red = type == AlertDialog.BUTTON_NEGATIVE)
+                return true
+            }
+            2 -> {
+                val firstType = when (buttons[0]) {
+                    negative -> AlertDialog.BUTTON_NEGATIVE
+                    neutral -> AlertDialog.BUTTON_NEUTRAL
+                    else -> AlertDialog.BUTTON_POSITIVE
+                }
+                val secondType = when (buttons[1]) {
+                    negative -> AlertDialog.BUTTON_NEGATIVE
+                    neutral -> AlertDialog.BUTTON_NEUTRAL
+                    else -> AlertDialog.BUTTON_POSITIVE
+                }
+                centerDialogActions(dialog, firstType, secondType)
+                return true
+            }
+        }
+        return false
     }
 
     private fun centerDialogActions(dialog: AlertDialog, firstButtonType: Int, secondButtonType: Int) {
@@ -9066,6 +9499,8 @@ class MainActivity : Activity() {
         fun addClientForm() {
             val first = suggestedInput("Prénom", "الاسم")
             val last = suggestedInput("Nom", "اللقب")
+            styleInput(first.second)
+            styleInput(last.second)
             bindClientNameInputs(first.second, last.second, clientSuggestions)
             val row = nameFieldsRow(first.first, last.first)
             val position = positionField(false)
@@ -9093,6 +9528,8 @@ class MainActivity : Activity() {
         val adverseNames = mutableListOf(adverseFirst.second to adverseLast.second)
         val adverseDetails = additionalClientDetailsSection()
         val adversePhone = labeledInput("Tel", "هاتف")
+        styleInput(adverseFirst.second)
+        styleInput(adverseLast.second)
         var selectedAdverseStatus = "غ موقوف"
         var adverseStatusEdited = false
         val adverseNamesContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(nameFieldsRow(adverseFirst.first, adverseLast.first)) }
@@ -9108,6 +9545,8 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     val first = suggestedInput("Prénom adverse", "اسم الخصم")
                     val last = suggestedInput("Nom adverse", "لقب الخصم")
+                    styleInput(first.second)
+                    styleInput(last.second)
                     bindClientNameInputs(first.second, last.second, clientSuggestions)
                     adverseNames.add(first.second to last.second)
                     adverseNamesContainer.addView(nameFieldsRow(first.first, last.first), marginParams(0, 8, 0, 0))
@@ -9914,12 +10353,15 @@ class MainActivity : Activity() {
             listOf(
                 "Plaignant    شاكي",
                 "Mis en cause    مشتكى منه",
-                "Requérant    ملتمس",
-                "Défendeur à la requête    ملتمس ضده"
+                "Accusé    متهم",
+                "Victime    ضحية",
+                "Responsable civil    مسؤول مدني",
+                "Partie civile    طرف مدني"
             )
         } else {
             listOf(
-                "Accusé    متهم", "Partie civile    ضحية", "Demandeur    مدعي", "Défendeur    مدعى عليه",
+                "Accusé    متهم", "Victime    ضحية", "Responsable civil    مسؤول مدني", "Partie civile    طرف مدني",
+                "Demandeur    مدعي", "Défendeur    مدعى عليه",
                 "Appelant    مستأنف", "Intimé    مستأنف عليه", "Opposant    معارض", "Défendeur à l'opposition    معارض ضده",
                 "Demandeur après renvoi    مرجع", "Défendeur après renvoi    مرجع ضده", "Demandeur au pourvoi    طاعن", "Défendeur au pourvoi    مطعون ضده",
                 "Requérant    ملتمس", "Défendeur à la requête    ملتمس ضده"
@@ -9998,13 +10440,30 @@ class MainActivity : Activity() {
         val paymentList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        if (payments.isEmpty()) paymentList.addView(bilingualLabel("Aucun paiement enregistré", "لا توجد دفعات مسجلة", 21, muted, false))
-        val amountLabel = languageText("Montant", "المبلغ")
-        val paidLabel = languageText("Payé", "مدفوع")
-        val restLabel = languageText("Reste", "الباقي")
-        val currencyLabel = languageText("DA", "دج")
-        payments.withIndex().groupBy { it.value.client }.forEach { (client, clientPayments) ->
-            paymentList.addView(LinearLayout(this).apply {
+        content.addView(searchBar(
+            languageText("Nom, numéro, téléphone, email ou dossier", "الاسم أو الرقم أو الهاتف أو البريد أو الملف"),
+            languageText("Rechercher", "بحث")
+        ) { query -> renderPaymentList(paymentList, query) }, marginParams(0, 0, 0, 12))
+        renderPaymentList(paymentList, "")
+        content.addView(actionButton(languageText("+ Ajouter un paiement", "إضافة دفعة")) { showAddPaymentDialog() }, marginParams(0, 0, 0, 14))
+        content.addView(paymentList)
+        setContentView(pageWithHeader(ScrollView(this).apply { addView(content) }))
+    }
+
+    private fun renderPaymentList(container: LinearLayout, query: String) {
+        container.removeAllViews()
+        val normalized = query.trim()
+        val matchingPayments = payments.withIndex().filter { (_, payment) -> paymentMatchesSearch(payment, normalized) }
+        if (matchingPayments.isEmpty()) {
+            container.addView(bilingualLabel(
+                if (payments.isEmpty()) "Aucun paiement enregistré" else "Aucun résultat",
+                if (payments.isEmpty()) "لا توجد دفعات مسجلة" else "لا توجد نتائج",
+                21, muted, false
+            ))
+            return
+        }
+        matchingPayments.groupBy { it.value.client }.forEach { (client, clientPayments) ->
+            container.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 applyCardBackground("payments_client", popupGreen)
@@ -10025,23 +10484,48 @@ class MainActivity : Activity() {
                         addView(label(targetKind, 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
                         addView(label("${payment.caseNumber}/${payment.caseYear.takeLast(2)}", 17, ink, true).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
                         if (payment.indexNumber.isNotBlank()) addView(label("${payment.indexNumber}/${payment.indexYear.takeLast(2)}", 17, muted, true).apply { gravity = Gravity.CENTER }, marginParams(0, 3, 0, 0))
-                        addView(label("$amountLabel: ${payment.amount} $currencyLabel${paymentDateSuffix(payment)}", 17, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 0))
-                        addView(label("$paidLabel: $paidTotal $currencyLabel    $restLabel: $remaining $currencyLabel", 17, muted, false).apply { gravity = Gravity.CENTER })
+                        addView(label("${languageText("Montant", "المبلغ")}: ${payment.amount} ${languageText("DA", "دج")}${paymentDateSuffix(payment)}", 17, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 6, 0, 0))
+                        addView(label("${languageText("Payé", "مدفوع")}: $paidTotal ${languageText("DA", "دج")}    ${languageText("Reste", "الباقي")}: $remaining ${languageText("DA", "دج")}", 17, muted, false).apply { gravity = Gravity.CENTER })
                         if (payment.dateForPaid && payment.paidAmounts.isNotEmpty()) {
                             addView(label(paidInstallmentLines(payment), 14, muted, false).apply { gravity = Gravity.CENTER }, marginParams(0, 4, 0, 0))
                         }
-                        addView(LinearLayout(this@MainActivity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            addView(actionButton(languageText("Modifier", "تعديل")) { showEditPaymentDialog(paymentIndex) }, LinearLayout.LayoutParams(0, dp(50), 1f))
-                            addView(actionButton(languageText("Supprimer", "حذف")) { confirmDeletePayment(paymentIndex) }, marginWeightParams(8, 1f))
-                        }, marginParams(0, 8, 0, 0))
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener { showEditPaymentDialog(paymentIndex) }
                     }, marginParams(0, if (clientIndex == 0) 8 else 12, 0, 0))
                 }
             }, marginParams(0, 0, 0, 10))
         }
-        content.addView(actionButton(languageText("+ Ajouter un paiement", "إضافة دفعة")) { showAddPaymentDialog() }, marginParams(0, 0, 0, 14))
-        content.addView(paymentList)
-        setContentView(pageWithHeader(ScrollView(this).apply { addView(content) }))
+    }
+
+    private fun paymentMatchesSearch(payment: Payment, query: String): Boolean {
+        if (query.isBlank()) return true
+        val client = payment.client
+        val fields = mutableListOf(
+            client,
+            displayClientName(client),
+            clientNumber(client),
+            payment.caseNumber,
+            payment.caseYear,
+            payment.indexNumber,
+            payment.indexYear
+        )
+        val case = caseRecords.firstOrNull {
+            !payment.isComplaint && it.number == payment.caseNumber && it.year == payment.caseYear && caseClients(it).contains(client)
+        }
+        case?.let {
+            fields += listOf(it.title, it.phone, it.clientEmail)
+            val clientIndex = caseClients(it).indexOf(client)
+            fields += listOf(caseClientPhones(it, clientIndex), caseClientEmail(it, clientIndex))
+        }
+        val complaint = complaintRecords.firstOrNull {
+            payment.isComplaint && it.number == payment.caseNumber && it.year == payment.caseYear && complaintClients(it).contains(client)
+        }
+        complaint?.let {
+            val clientIndex = complaintClients(it).indexOf(client)
+            fields += listOf(it.title, it.phone, it.clientEmail, complaintClientPhone(it, clientIndex), complaintClientEmail(it, clientIndex))
+        }
+        return fields.any { field -> field.contains(query, ignoreCase = true) }
     }
 
     private fun paymentDateSelector(initialDate: String): Pair<View, TextView> {
@@ -10158,14 +10642,11 @@ class MainActivity : Activity() {
             dropdownField("Client", "الزبون", clients) { selectedClient = clients[it]; rebuildTargets() }
         }
         val caseFieldHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val amount = EditText(this).apply { hint = languageText("Montant", "المبلغ (DA)"); inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER }
+        val amount = EditText(this).apply { hint = languageText("Montant (DA)", "المبلغ الإجمالي"); inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER }
         lateinit var refreshRemaining: () -> Unit
-        val paidInputs = mutableListOf(EditText(this).apply { hint = languageText("Montant ajouté", "المبلغ المدفوع (DA)"); inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER })
+        val paidInputs = mutableListOf<EditText>()
         val paidDateViews = mutableListOf<TextView>()
         val paidSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val firstPaidDate = paidInstallmentDateField(todayPaymentDate(), editable = false)
-        paidDateViews.add(firstPaidDate)
-        paidSection.addView(paidInstallmentRow(paidInputs.first(), firstPaidDate))
         paidSection.addView(actionButton(languageText("+ Ajouter un montant", "إضافة مبلغ")) {
             val nextPaid = EditText(this@MainActivity).apply { hint = languageText("Montant ajouté", "المبلغ المدفوع (DA)"); inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER }
             val nextDate = paidInstallmentDateField(todayPaymentDate(), editable = false)
@@ -10173,13 +10654,24 @@ class MainActivity : Activity() {
             paidDateViews.add(nextDate)
             paidSection.addView(paidInstallmentRow(nextPaid, nextDate), paidSection.childCount - 1)
             nextPaid.addTextChangedListener(simpleTextWatcher { refreshRemaining() })
+            nextPaid.setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus && nextPaid.text.isNullOrBlank()) {
+                    val rowIndex = paidInputs.indexOf(nextPaid)
+                    if (rowIndex >= 0) {
+                        paidInputs.removeAt(rowIndex)
+                        paidDateViews.removeAt(rowIndex)
+                        paidSection.removeViewAt(rowIndex)
+                        refreshRemaining()
+                    }
+                }
+            }
         }, marginParams(0, 6, 0, 0))
         val remaining = TextView(this).apply { textSize = 18f; gravity = Gravity.CENTER; setTextColor(gold) }
         val remainingLabel = languageText("Reste", "الباقي")
         val currencyLabel = languageText("DA", "دج")
         refreshRemaining = { remaining.text = "$remainingLabel: ${((amount.text.toString().toLongOrNull() ?: 0L) - paidInputs.sumOf { it.text.toString().toLongOrNull() ?: 0L }).coerceAtLeast(0L)} $currencyLabel" }
         amount.addTextChangedListener(simpleTextWatcher { refreshRemaining() })
-        paidInputs.first().addTextChangedListener(simpleTextWatcher { refreshRemaining() })
+        refreshRemaining()
         val (paymentDateView, paymentDate) = paymentDateSelector("")
         val dateForAmount = CheckBox(this).apply {
             text = languageText("Afficher avec le montant", "إظهار التاريخ بجانب المبلغ")
@@ -10196,10 +10688,16 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(8), dp(20), 0)
             addView(clientField)
             addView(caseFieldHolder, marginParams(0, 10, 0, 0))
-            addView(styleInput(amount), marginParams(0, 10, 0, 0))
+            addView(bilingualLabel("Montant total", "المبلغ الإجمالي", 16, ink, true), marginParams(0, 10, 0, 4))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(styleInput(amount), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(paymentDateView, LinearLayout.LayoutParams(0, -2, 1.35f).apply { marginStart = dp(8) })
+            })
+            addView(bilingualLabel("Versements", "الدفعات", 16, ink, true), marginParams(0, 12, 0, 4))
             addView(paidSection, marginParams(0, 10, 0, 0))
             addView(remaining, marginParams(0, 12, 0, 0))
-            addView(paymentDateView, marginParams(0, 12, 0, 0))
             addView(dateForAmount, marginParams(0, 4, 0, 0))
             addView(dateForPaid)
         }
@@ -10237,7 +10735,7 @@ class MainActivity : Activity() {
             ((clientField.getChildAt(1) as AutoCompleteTextView)).setText(displayChoice(selectedClient), false)
         }
         rebuildTargets()
-        showDarkMenuDialog(PopupDialogBuilder(this).setTitle(languageText("Ajouter un paiement", "إضافة دفعة")).setView(form)
+        showDarkMenuDialog(PopupDialogBuilder(this).setTitle(languageText("Ajouter un paiement", "إضافة دفعة")).setView(ScrollView(this).apply { addView(form) })
             .setNegativeButton(languageText("Annuler", "إلغاء"), null)
             .setPositiveButton(languageText("Enregistrer", "حفظ")) { _, _ ->
                 if (selectedClient.isBlank()) {
@@ -10258,7 +10756,7 @@ class MainActivity : Activity() {
                     toast(languageText("Choisissez une date pour chaque montant payé", "اختر تاريخا لكل دفعة"))
                     return@setPositiveButton
                 }
-                payments.add(Payment(
+                val addedPayment = Payment(
                     selectedClient,
                     target.number,
                     target.year,
@@ -10271,7 +10769,10 @@ class MainActivity : Activity() {
                     dateForPaid.isChecked,
                     target.isComplaint,
                     paidEntries.map { it.second }
-                ))
+                )
+                val existingIndex = payments.indexOfFirst { it.matchesPaymentTarget(addedPayment) }
+                if (existingIndex == -1) payments.add(addedPayment)
+                else payments[existingIndex] = mergePayments(payments[existingIndex], addedPayment)
                 saveLocalData()
                 onSaved?.invoke() ?: showPaymentsDialog()
             }.create())
@@ -10279,25 +10780,47 @@ class MainActivity : Activity() {
 
     private fun showEditPaymentDialog(paymentIndex: Int, onSaved: (() -> Unit)? = null) {
         val payment = payments.getOrNull(paymentIndex) ?: return
-        val amountHint = languageText("Montant", "المبلغ") + " (${languageText("DA", "دج")})"
-        val paidHint = languageText("Montant ajouté", "المبلغ المدفوع") + " (${languageText("DA", "دج")})"
-        val amount = EditText(this).apply { hint = amountHint; inputType = InputType.TYPE_CLASS_NUMBER; gravity = Gravity.CENTER; setText(payment.amount.toString()) }
-        val paidInputs = payment.paidAmounts.map { value -> EditText(this).apply { hint = paidHint; inputType = InputType.TYPE_CLASS_NUMBER; setText(value.toString()) } }.toMutableList()
-        val paidDateViews = mutableListOf<TextView>()
-        if (paidInputs.isEmpty()) paidInputs.add(EditText(this).apply { hint = paidHint; inputType = InputType.TYPE_CLASS_NUMBER })
-        val paidSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        paidInputs.forEachIndexed { index, input ->
-            val date = paidInstallmentDateField(payment.paidDates.getOrNull(index).orEmpty(), editable = true)
-            paidDateViews.add(date)
-            paidSection.addView(paidInstallmentRow(input, date), marginParams(0, 6, 0, 0))
+        val amount = EditText(this).apply {
+            hint = languageText("Montant (DA)", "المبلغ الإجمالي")
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            setText(payment.amount.toString())
         }
-        paidSection.addView(actionButton(languageText("+ Ajouter un montant", "إضافة مبلغ")) {
-            val nextPaid = EditText(this@MainActivity).apply { hint = paidHint; inputType = InputType.TYPE_CLASS_NUMBER }
-            val nextDate = paidInstallmentDateField(todayPaymentDate(), editable = true)
-            paidInputs.add(nextPaid)
-            paidDateViews.add(nextDate)
-            paidSection.addView(paidInstallmentRow(nextPaid, nextDate), paidSection.childCount - 1, marginParams(0, 6, 0, 0))
-        }, marginParams(0, 6, 0, 0))
+        val paidHint = languageText("Montant ajouté (DA)", "المبلغ المدفوع (دج)")
+        val paidInputs = mutableListOf<EditText>()
+        val paidDateViews = mutableListOf<TextView>()
+        val paidSection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun addPaidRow(value: Long, dateValue: String) {
+            val input = EditText(this).apply {
+                hint = paidHint
+                inputType = InputType.TYPE_CLASS_NUMBER
+                gravity = Gravity.CENTER
+                if (value > 0L) setText(value.toString())
+            }
+            val date = paidInstallmentDateField(dateValue, editable = true)
+            paidInputs.add(input)
+            paidDateViews.add(date)
+            val rowIndex = paidInputs.lastIndex
+            paidSection.addView(paidInstallmentRow(input, date), rowIndex, marginParams(0, 6, 0, 0))
+            input.setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus && input.text.isNullOrBlank()) {
+                    val index = paidInputs.indexOf(input)
+                    if (index >= 0) {
+                        paidInputs.removeAt(index)
+                        paidDateViews.removeAt(index)
+                        paidSection.removeViewAt(index)
+                    }
+                }
+            }
+        }
+        payment.paidAmounts.forEachIndexed { index, value ->
+            if (value > 0L) addPaidRow(value, payment.paidDates.getOrNull(index).orEmpty())
+        }
+        val addAmountButton = actionButton(languageText("+ Ajouter un montant", "إضافة مبلغ")) {
+            addPaidRow(0L, todayPaymentDate())
+            paidInputs.lastOrNull()?.requestFocus()
+        }
+        paidSection.addView(addAmountButton, marginParams(0, 6, 0, 0))
         val (paymentDateView, paymentDate) = paymentDateSelector(payment.date)
         val dateForAmount = CheckBox(this).apply {
             text = languageText("Afficher avec le montant", "إظهار التاريخ بجانب المبلغ")
@@ -10311,48 +10834,74 @@ class MainActivity : Activity() {
             setTextColor(ink)
             applyLanguageDirection()
         }
+        lateinit var dialog: AlertDialog
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
-            addView(styleInput(amount))
+            addView(bilingualLabel("Montant total", "المبلغ الإجمالي", 16, ink, true), marginParams(0, 0, 0, 4))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(styleInput(amount), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(paymentDateView, LinearLayout.LayoutParams(0, -2, 1.35f).apply { marginStart = dp(8) })
+            })
+            addView(bilingualLabel("Versements", "الدفعات", 16, ink, true), marginParams(0, 12, 0, 4))
             addView(paidSection, marginParams(0, 10, 0, 0))
-            addView(paymentDateView, marginParams(0, 12, 0, 0))
             addView(dateForAmount, marginParams(0, 4, 0, 0))
             addView(dateForPaid)
+            addView(actionButton(languageText("Supprimer", "حذف")) {
+                confirmDeletePayment(paymentIndex) {
+                    dialog.dismiss()
+                    onSaved?.invoke() ?: showPaymentsDialog()
+                }
+            }, marginParams(0, 12, 0, 0))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                addView(actionButton(languageText("Enregistrer", "حفظ")) { }, LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginEnd = dp(6) })
+                addView(actionButton(languageText("Annuler", "إلغاء")) { }, LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(6) })
+            }, marginParams(0, 12, 0, 8))
         }
-        showDarkMenuDialog(PopupDialogBuilder(this).setTitle(languageText("Modifier le paiement", "تعديل الدفعة")).setView(form)
-            .setNegativeButton(languageText("Annuler", "إلغاء"), null)
-            .setPositiveButton(languageText("Enregistrer", "حفظ")) { _, _ ->
-                val paidEntries = paidInputs.mapIndexedNotNull { index, input ->
-                    val paidAmount = input.text.toString().toLongOrNull() ?: 0L
-                    if (paidAmount > 0L) paidAmount to (paidDateViews.getOrNull(index)?.tag as? String).orEmpty()
-                    else null
-                }
-                if (paidEntries.any { it.second.isBlank() }) {
-                    toast(languageText("Choisissez une date pour chaque montant payé", "اختر تاريخا لكل دفعة"))
-                    return@setPositiveButton
-                }
-                payments[paymentIndex] = payment.copy(
-                    amount = amount.text.toString().toLongOrNull() ?: 0L,
-                    paidAmounts = paidEntries.map { it.first },
-                    paidDates = paidEntries.map { it.second },
-                    date = paymentDate.tag as? String ?: "",
-                    dateForAmount = dateForAmount.isChecked,
-                    dateForPaid = dateForPaid.isChecked
-                )
-                saveLocalData()
-                onSaved?.invoke() ?: showPaymentsDialog()
-            }.create())
+        dialog = PopupDialogBuilder(this)
+            .setTitle(languageText("Modifier le paiement", "تعديل الدفعة"))
+            .setView(ScrollView(this).apply { addView(form) })
+            .create()
+        val saveButton = (form.getChildAt(form.childCount - 1) as LinearLayout).getChildAt(0)
+        val cancelButton = (form.getChildAt(form.childCount - 1) as LinearLayout).getChildAt(1)
+        saveButton.setOnClickListener {
+            val paidEntries = paidInputs.mapIndexedNotNull { index, input ->
+                val paidAmount = input.text.toString().toLongOrNull() ?: 0L
+                if (paidAmount > 0L) paidAmount to (paidDateViews.getOrNull(index)?.tag as? String).orEmpty()
+                else null
+            }
+            if (paidEntries.any { it.second.isBlank() }) {
+                toast(languageText("Choisissez une date pour chaque montant payé", "اختر تاريخا لكل دفعة"))
+                return@setOnClickListener
+            }
+            payments[paymentIndex] = payment.copy(
+                amount = amount.text.toString().toLongOrNull() ?: 0L,
+                paidAmounts = paidEntries.map { it.first },
+                paidDates = paidEntries.map { it.second },
+                date = paymentDate.tag as? String ?: "",
+                dateForAmount = dateForAmount.isChecked,
+                dateForPaid = dateForPaid.isChecked
+            )
+            saveLocalData()
+            dialog.dismiss()
+            onSaved?.invoke() ?: showPaymentsDialog()
+        }
+        cancelButton.setOnClickListener { dialog.dismiss() }
+        showDarkMenuDialog(dialog)
     }
 
-    private fun confirmDeletePayment(paymentIndex: Int) {
+    private fun confirmDeletePayment(paymentIndex: Int, onDeleted: (() -> Unit)? = null) {
         PopupDialogBuilder(this)
             .setTitle(languageText("Supprimer ce paiement ?", "حذف هذه الدفعة؟"))
             .setNegativeButton(languageText("Non", "لا"), null)
             .setPositiveButton(languageText("Oui", "نعم")) { _, _ ->
                 if (paymentIndex in payments.indices) payments.removeAt(paymentIndex)
                 saveLocalData()
-                showPaymentsDialog()
+                onDeleted?.invoke() ?: showPaymentsDialog()
             }
             .show()
     }
@@ -10440,6 +10989,22 @@ class MainActivity : Activity() {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, FrameLayout.LayoutParams(-1, -1))
         }
+        val connectivityIndicator = View(this@MainActivity).apply {
+            tag = "connectivity_indicator"
+            contentDescription = languageText("Offline", "غير متصل بالإنترنت")
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(211, 59, 59))
+                setStroke(dp(1), Color.WHITE)
+            }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        dashboardConnectivityIndicator = connectivityIndicator
+        addView(connectivityIndicator, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.BOTTOM or Gravity.RIGHT).apply {
+            rightMargin = dp(8)
+            bottomMargin = dp(8)
+        })
+        updateConnectivityIndicator(connectivityManager?.let(::isOnline) ?: false)
         updateNotificationBellIndicator(this)
         setOnClickListener { showNotificationsPage() }
     }
@@ -10449,9 +11014,11 @@ class MainActivity : Activity() {
         val hasUnread = inAppNotifications.any {
             !it.isRead && it.recipientEmail.equals(currentEmail, true)
         }
-        val hasBadge = bell.childCount > 1
+        val badge = bell.findViewWithTag<View>("unread_notification_indicator")
+        val hasBadge = badge != null
         if (hasUnread && !hasBadge) {
             bell.addView(View(this).apply {
+                tag = "unread_notification_indicator"
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.rgb(38, 166, 91))
@@ -10462,8 +11029,8 @@ class MainActivity : Activity() {
                 leftMargin = dp(8)
                 topMargin = dp(8)
             })
-        } else if (!hasUnread && hasBadge) {
-            bell.removeViewAt(1)
+        } else if (!hasUnread && badge != null) {
+            bell.removeView(badge)
         }
     }
 
@@ -12528,9 +13095,15 @@ class MainActivity : Activity() {
             }
             contentDescription = "قانون"
         }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { gravity = Gravity.CENTER })
-        addView(label(law.title, 12, if (law.uri.isBlank()) ink else Color.WHITE, true).apply { gravity = Gravity.CENTER })
+        addView(label(law.title, 12, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER
+            tag = "theme3_text_white"
+        })
         if (law.uri.isBlank()) {
-            addView(label(languageText("Ce document n'est pas disponible", "هذا القانون غير متوفر"), 12, ink, false).apply { gravity = Gravity.CENTER }, marginParams(0, 5, 0, 4))
+            addView(label(languageText("Ce document n'est pas disponible", "هذا القانون غير متوفر"), 12, Color.WHITE, false).apply {
+                gravity = Gravity.CENTER
+                tag = "theme3_text_white"
+            }, marginParams(0, 5, 0, 4))
             addView(Button(this@MainActivity).apply {
                 text = languageText("رفع ملف", "تحميل")
                 textSize = 11f
@@ -13633,6 +14206,7 @@ class MainActivity : Activity() {
             textSize = 16f
             isAllCaps = false
             setTextColor(ink)
+            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_dialog_email, 0, 0, 0)
             background = roundedSurface(bottomGreen)
             elevation = dp(2).toFloat()
             setOnClickListener {
@@ -13651,6 +14225,7 @@ class MainActivity : Activity() {
                 text = languageText("Appeler", "اتصال")
                 isAllCaps = false
                 setTextColor(ink)
+                setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_call, 0, 0, 0)
                 background = roundedSurface(bottomGreen)
                 elevation = dp(2).toFloat()
                 setOnClickListener {
@@ -13662,6 +14237,7 @@ class MainActivity : Activity() {
                 text = languageText("Message", "رسالة")
                 isAllCaps = false
                 setTextColor(ink)
+                setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_send, 0, 0, 0)
                 background = roundedSurface(bottomGreen)
                 elevation = dp(2).toFloat()
                 setOnClickListener { startActivity(Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("smsto:$clientPhone"))) }
@@ -14236,7 +14812,7 @@ class MainActivity : Activity() {
                 }
             }, LinearLayout.LayoutParams(-1, dp(66)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
             root.addView(deleteCaseButton(record), LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(0), dp(20), dp(24)) })
-            setContentView(root)
+            setContentView(pageWithHeader(root))
             return
         }
         root.addView(Button(this).apply {
@@ -14300,7 +14876,7 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(12), dp(20), dp(8)) })
             root.addView(deleteCaseButton(record), LinearLayout.LayoutParams(-1, dp(58)).apply { setMargins(dp(20), dp(0), dp(20), dp(24)) })
         }
-        setContentView(root)
+        setContentView(pageWithHeader(root))
     }
 
     private fun deleteCaseButton(record: CaseRecord): View = Button(this).apply {
@@ -15888,7 +16464,13 @@ class MainActivity : Activity() {
                     setPadding(dp(12), 0, dp(8), 0)
                     background = themeAsset("button_menu_selected") ?: roundedSurface(inputGreen)
                     elevation = dp(2).toFloat()
-                    setOnClickListener { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "image/*", "video/*")); addCategory(Intent.CATEGORY_OPENABLE) }, 801) }
+                    setOnClickListener {
+                        showAttachmentSourceChooser(
+                            onScanDocument = { launchDocumentScanner(807) },
+                            onTakePhoto = { launchAttachmentCamera(805) },
+                            onChooseFile = { launchAttachmentPicker(801) }
+                        )
+                    }
                 }, LinearLayout.LayoutParams(-1, dp(52)).apply { setMargins(0, dp(14), 0, 0) })
             }
         }
@@ -15938,6 +16520,395 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    private fun showAttachmentSourceChooser(
+        onScanDocument: () -> Unit,
+        onTakePhoto: () -> Unit,
+        onChooseFile: () -> Unit
+    ) {
+        PopupDialogBuilder(this)
+            .setTitle(languageText("Ajouter une pièce jointe", "إضافة مرفق"))
+            .setItems(
+                arrayOf(
+                    languageText("Scanner un document", "مسح مستند ضوئياً"),
+                    languageText("Prendre une photo", "التقاط صورة"),
+                    languageText("Choisir depuis le stockage", "اختيار من وحدة التخزين")
+                )
+            ) { _, choice ->
+                when (choice) {
+                    0 -> onScanDocument()
+                    1 -> onTakePhoto()
+                    2 -> onChooseFile()
+                }
+            }
+            .show()
+    }
+
+    private fun launchAttachmentPicker(requestCode: Int) {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "application/pdf",
+                    "application/msword",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "text/plain",
+                    "image/*",
+                    "video/*"
+                )
+            )
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }, requestCode)
+    }
+
+    private fun launchAttachmentCamera(requestCode: Int) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "maktabi_photo_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Maktabi")
+            }
+        }
+        val outputUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (outputUri == null) {
+            toast(languageText("Impossible de préparer la caméra.", "تعذر تجهيز الكاميرا."))
+            return
+        }
+        pendingCameraUri = outputUri
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, outputUri)
+            clipData = android.content.ClipData.newRawUri("Photo", outputUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, requestCode)
+        } catch (error: Exception) {
+            pendingCameraUri = null
+            contentResolver.delete(outputUri, null, null)
+            android.util.Log.e("MaktabiAttachments", "Could not open the camera.", error)
+            toast(languageText("Aucune application caméra n'est disponible.", "لا يوجد تطبيق كاميرا متاح."))
+        }
+    }
+
+    private fun launchDocumentScanner(requestCode: Int) {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(false)
+            .setPageLimit(20)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        GmsDocumentScanning.getClient(options)
+            .getStartScanIntent(this)
+            .addOnSuccessListener { intentSender ->
+                try {
+                    startIntentSenderForResult(intentSender, requestCode, null, 0, 0, 0)
+                } catch (error: Exception) {
+                    android.util.Log.e("MaktabiScanner", "Could not launch the document scanner.", error)
+                    showTransientMessage(
+                        "Impossible d'ouvrir le scanner: ${error.localizedMessage ?: "erreur inconnue"}",
+                        "تعذر فتح الماسح الضوئي: ${error.localizedMessage ?: "خطأ غير معروف"}",
+                        success = false
+                    )
+                }
+            }
+            .addOnFailureListener { error ->
+                android.util.Log.e("MaktabiScanner", "Document scanner is unavailable.", error)
+                showTransientMessage(
+                    "Scanner indisponible. Vérifiez Google Play services et réessayez.",
+                    "الماسح غير متاح. تحقق من خدمات Google Play ثم أعد المحاولة.",
+                    success = false
+                )
+            }
+    }
+
+    private fun saveScannedDocument(requestCode: Int, resultData: Intent) {
+        val scanResult = try {
+            GmsDocumentScanningResult.fromActivityResultIntent(resultData)
+        } catch (error: Exception) {
+            android.util.Log.e("MaktabiScanner", "Could not read the scan result.", error)
+            toast(languageText("Impossible de lire le document numérisé.", "تعذرت قراءة المستند الممسوح ضوئياً."))
+            return
+        }
+        val pages = scanResult?.pages.orEmpty()
+        if (pages.isEmpty()) {
+            toast(languageText("Aucune page numérisée.", "لم يتم مسح أي صفحة ضوئياً."))
+            return
+        }
+        val outputFile = File(filesDir, "scan_${System.currentTimeMillis()}.pdf")
+        Thread {
+            val result = runCatching {
+                createEnhancedScanPdf(pages.map { it.imageUri }, outputFile)
+                outputFile
+            }
+            runOnUiThread {
+                result.onSuccess { pdf ->
+                    val attachmentName = languageText(
+                        "Document numérisé ${SimpleDateFormat("yyyy-MM-dd HHmm", Locale.ROOT).format(Date())}.pdf",
+                        "مستند ممسوح ${SimpleDateFormat("yyyy-MM-dd HHmm", Locale.ROOT).format(Date())}.pdf"
+                    )
+                    val attachment = CaseAttachment(
+                        attachmentName,
+                        "internal://${pdf.name}",
+                        "application/pdf"
+                    )
+                    when (requestCode) {
+                        807 -> {
+                            val record = selectedRecord
+                            if (record == null) {
+                                pdf.delete()
+                                toast(languageText("Impossible d'associer le scan au dossier.", "تعذر ربط المسح الضوئي بالملف."))
+                                return@onSuccess
+                            }
+                            caseAttachments.getOrPut(caseKey(record)) { mutableListOf() }.add(attachment)
+                            saveLocalData()
+                            showCaseDetails(record)
+                        }
+                        808 -> {
+                            val complaint = selectedComplaint
+                            if (complaint == null) {
+                                pdf.delete()
+                                toast(languageText("Impossible d'associer le scan à la plainte.", "تعذر ربط المسح الضوئي بالشكوى."))
+                                return@onSuccess
+                            }
+                            complaintAttachments.getOrPut(complaintKey(complaint)) { mutableListOf() }.add(attachment)
+                            saveComplaints()
+                            showComplaintDetails(complaint)
+                        }
+                    }
+                    showTransientMessage("Scan amélioré et enregistré", "تم تحسين المسح الضوئي وحفظه")
+                }.onFailure { error ->
+                    outputFile.delete()
+                    android.util.Log.e("MaktabiScanner", "Could not enhance or save the scan.", error)
+                    showTransientMessage(
+                        "Impossible d'enregistrer le scan: ${error.localizedMessage ?: "erreur inconnue"}",
+                        "تعذر حفظ المسح الضوئي: ${error.localizedMessage ?: "خطأ غير معروف"}",
+                        success = false
+                    )
+                }
+            }
+        }.start()
+    }
+
+    private fun createEnhancedScanPdf(pageUris: List<Uri>, outputFile: File) {
+        val document = PdfDocument()
+        try {
+            pageUris.forEachIndexed { index, uri ->
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                val boundsStream = contentResolver.openInputStream(uri)
+                    ?: throw java.io.IOException("A scanned page could not be opened.")
+                boundsStream.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    throw java.io.IOException("A scanned page is not a readable image.")
+                }
+                var sampleSize = 1
+                while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > 2200) {
+                    sampleSize *= 2
+                }
+                val source = contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(
+                        stream,
+                        null,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    )
+                } ?: throw java.io.IOException("A scanned page could not be decoded.")
+                val enhanced = try {
+                    enhanceScannedDocument(source)
+                } finally {
+                    source.recycle()
+                }
+                try {
+                    val landscape = enhanced.width > enhanced.height
+                    val pageWidth = if (landscape) 842 else 595
+                    val pageHeight = if (landscape) 595 else 842
+                    val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, index + 1).create()
+                    val page = document.startPage(pageInfo)
+                    page.canvas.drawColor(Color.WHITE)
+                    val margin = 14f
+                    val availableWidth = pageWidth - margin * 2
+                    val availableHeight = pageHeight - margin * 2
+                    val scale = minOf(
+                        availableWidth / enhanced.width,
+                        availableHeight / enhanced.height
+                    )
+                    val drawnWidth = enhanced.width * scale
+                    val drawnHeight = enhanced.height * scale
+                    val destination = RectF(
+                        (pageWidth - drawnWidth) / 2f,
+                        (pageHeight - drawnHeight) / 2f,
+                        (pageWidth + drawnWidth) / 2f,
+                        (pageHeight + drawnHeight) / 2f
+                    )
+                    page.canvas.drawBitmap(
+                        enhanced,
+                        null,
+                        destination,
+                        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    )
+                    document.finishPage(page)
+                } finally {
+                    enhanced.recycle()
+                }
+            }
+            outputFile.outputStream().use(document::writeTo)
+        } catch (error: Exception) {
+            outputFile.delete()
+            throw error
+        } finally {
+            document.close()
+        }
+    }
+
+    private fun enhanceScannedDocument(source: Bitmap): Bitmap {
+        val maxDimension = 2200
+        val scale = minOf(1f, maxDimension.toFloat() / maxOf(source.width, source.height))
+        val working = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                source,
+                (source.width * scale).toInt().coerceAtLeast(1),
+                (source.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val pixels = IntArray(working.width * working.height)
+        working.getPixels(pixels, 0, working.width, 0, 0, working.width, working.height)
+        val histogram = IntArray(256)
+        val sampleStep = maxOf(1, pixels.size / 100_000)
+        var sampleCount = 0
+        for (index in pixels.indices step sampleStep) {
+            val color = pixels[index]
+            val luminance = (
+                0.299f * Color.red(color) +
+                    0.587f * Color.green(color) +
+                    0.114f * Color.blue(color)
+                ).toInt().coerceIn(0, 255)
+            histogram[luminance]++
+            sampleCount++
+        }
+        fun percentile(percent: Float): Int {
+            val target = (sampleCount * percent).toInt().coerceAtLeast(1)
+            var cumulative = 0
+            histogram.indices.forEach { value ->
+                cumulative += histogram[value]
+                if (cumulative >= target) return value
+            }
+            return 255
+        }
+        var low = percentile(0.02f)
+        var high = percentile(0.99f)
+        if (high - low < 32) {
+            low = 0
+            high = 255
+        }
+        val range = (high - low).coerceAtLeast(1)
+        for (index in pixels.indices) {
+            val color = pixels[index]
+            fun adjust(channel: Int): Int =
+                ((channel - low) * 255 / range).coerceIn(0, 255)
+            pixels[index] = Color.argb(
+                Color.alpha(color),
+                adjust(Color.red(color)),
+                adjust(Color.green(color)),
+                adjust(Color.blue(color))
+            )
+        }
+        working.setPixels(pixels, 0, working.width, 0, 0, working.width, working.height)
+        return working
+    }
+
+    private fun saveComplaintAttachment(sourceUri: Uri, complaint: ComplaintRecord) {
+        Thread {
+            val result = runCatching {
+                val displayName = contentResolver.query(
+                    sourceUri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                } ?: "Photo_${System.currentTimeMillis()}.jpg"
+                val extension = displayName.substringAfterLast('.', "bin")
+                    .lowercase(Locale.ROOT)
+                    .replace(Regex("[^a-z0-9]"), "")
+                val safeName = "complaint_attachment_${System.currentTimeMillis()}.$extension"
+                val storedFile = File(filesDir, safeName)
+                val input = contentResolver.openInputStream(sourceUri)
+                    ?: throw java.io.IOException("Selected file could not be opened")
+                input.use { stream -> storedFile.outputStream().use { output -> stream.copyTo(output) } }
+                CaseAttachment(displayName, "internal://$safeName", contentResolver.getType(sourceUri).orEmpty())
+            }
+            runOnUiThread {
+                result.onSuccess { attachment ->
+                    complaintAttachments.getOrPut(complaintKey(complaint)) { mutableListOf() }.add(attachment)
+                    saveComplaints()
+                    showTransientMessage("Fichier ajouté", "تمت إضافة الملف")
+                    showComplaintDetails(complaint)
+                }.onFailure { error ->
+                    android.util.Log.e("MaktabiAttachments", "Could not save a complaint attachment.", error)
+                    toast(languageText(
+                        "Impossible d'enregistrer ce fichier: ${error.message ?: "erreur inconnue"}",
+                        "تعذر حفظ هذا الملف: ${error.message ?: "خطأ غير معروف"}"
+                    ))
+                }
+            }
+        }.start()
+    }
+
+    private fun complaintAttachmentView(complaint: ComplaintRecord, attachment: CaseAttachment): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(8), dp(6))
+            background = roundedSurface(popupGreen)
+            val file = File(filesDir, attachment.uri.removePrefix("internal://"))
+            addView(ImageView(this@MainActivity).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                if (attachment.type.startsWith("image/") && file.isFile) {
+                    runCatching { setImageBitmap(decodeCaseAttachmentImage(file, dp(72), dp(56))) }
+                        .onFailure { android.util.Log.e("MaktabiAttachments", "Could not display a complaint image.", it) }
+                } else {
+                    setImageResource(android.R.drawable.ic_menu_save)
+                    setColorFilter(if (maktabiDarkMode) gold else bottomGreen)
+                }
+            }, LinearLayout.LayoutParams(dp(56), dp(48)))
+            addView(label(attachment.title, 14, ink, true), LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(10), 0, dp(8), 0)
+            })
+            addView(actionButton(languageText("Supprimer", "حذف")) {
+                PopupDialogBuilder(this@MainActivity)
+                    .setTitle(languageText("Supprimer cette pièce jointe ?", "حذف هذا المرفق؟"))
+                    .setNegativeButton(languageText("Annuler", "إلغاء"), null)
+                    .setPositiveButton(languageText("Supprimer", "حذف")) { _, _ ->
+                        complaintAttachments[complaintKey(complaint)]?.remove(attachment)
+                        file.delete()
+                        saveComplaints()
+                        showComplaintDetails(complaint)
+                    }
+                    .show()
+            })
+            setOnClickListener {
+                if (attachment.type.startsWith("image/")) {
+                    if (file.isFile) showCaseAttachmentImage(attachment, file)
+                    else toast(languageText("Fichier introuvable", "الملف غير موجود"))
+                } else {
+                    openLawDocument(LawDocument(attachment.title, attachment.uri))
+                }
+            }
+        }
+
+    private fun removeComplaintAttachments(complaint: ComplaintRecord) {
+        complaintAttachments.remove(complaintKey(complaint)).orEmpty().forEach { attachment ->
+            File(filesDir, attachment.uri.removePrefix("internal://")).delete()
+        }
     }
 
     private fun saveCaseAttachment(
@@ -16727,9 +17698,9 @@ class MainActivity : Activity() {
                     actionButton(
                         languageText(
                             when {
-                                linkedReminder == null -> "Add a reminder"
-                                reminderIsPrevious -> "Reactivate reminder"
-                                else -> "Edit reminder"
+                                linkedReminder == null -> "Ajouter un rappel"
+                                reminderIsPrevious -> "Réactiver le rappel"
+                                else -> "Modifier le rappel"
                             },
                             when {
                                 linkedReminder == null -> "إضافة تذكير"
@@ -17098,11 +18069,7 @@ class MainActivity : Activity() {
 
     private fun displayUpdateReason(value: String): String {
         if (currentLanguage() == LANG_FR) {
-            return mapOf(
-                "لإعلان تأسيس" to "Constitution", "جواب الخصم" to "Réponse de la partie adverse", "جوابنا" to "Notre réponse",
-                "لإرفاق التكليف بالحضور" to "Joindre la citation", "للتكليف بالحضور" to "Joindre la citation", "لإرفاق ملف الموضوع" to "Joindre le dossier", "للمرافعة" to "Plaidoirie",
-                "في التقرير" to "Rapport", "للمداولة" to "Délibération", "للمعارضة" to "Opposition", "لسحب التأسيس" to "Retrait de constitution", "لنفس الغرض" to "Même motif", "لسبب آخر" to "Autre raison"
-            )[value] ?: value
+            return displayChoice(value)
         }
         return mapOf(
             "Constitution" to "لإعلان تأسيس", "Réponse de la partie adverse" to "جواب الخصم", "Notre réponse" to "جوابنا",
@@ -17355,7 +18322,7 @@ class MainActivity : Activity() {
         drawer.addView(menuScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         if (!hasFullAccess) {
             menuItemsContent.addView(drawerItem(
-                languageText("Code d'activation", "رموز التفعيل"),
+                languageText("Code d'activation", "رمز التفعيل"),
                 currentPage == "activation"
             ) {
                 closeDrawer()
@@ -17375,7 +18342,7 @@ class MainActivity : Activity() {
         )
         if (isActivationAdmin()) {
             menuItemsContent.addView(drawerItem(
-                languageText("Codes d'activation", "رموز التفعيل"),
+                languageText("Codes d'activation", "رمز التفعيل"),
                 currentPage == "activation_codes"
             ) {
                 closeDrawer()
@@ -17395,7 +18362,7 @@ class MainActivity : Activity() {
             }
             menuItemsContent.addView(drawerItem(menuItems[index], currentPage == selectedPage) {
                 closeDrawer()
-                if (!hasFullAccess && index !in setOf(0, 7)) {
+                if (!hasFullAccess && index !in setOf(0, 7, 8)) {
                     root.postDelayed({ showActivationRequiredDialog() }, 220)
                     return@drawerItem
                 }
@@ -17428,6 +18395,7 @@ class MainActivity : Activity() {
                 caseReminders.clear()
                 complaintRecords.clear()
                 complaintUpdates.clear()
+                complaintAttachments.clear()
                 refreshCounts()
                 showWelcome()
             }, 220)
@@ -17583,6 +18551,7 @@ class MainActivity : Activity() {
                     complaintRecords.removeAll { it.number == complaint.number && it.year == complaint.year }
                     payments.removeAll { it.isComplaint && it.caseNumber == complaint.number && it.caseYear == complaint.year }
                     complaintUpdates.remove(complaintKey(complaint))
+                    removeComplaintAttachments(complaint)
                     saveLocalData()
                     saveComplaints()
                     showPlaintesPage()
@@ -17758,8 +18727,15 @@ class MainActivity : Activity() {
                     })
                 }
                 content.addView(styleInput(notes), LinearLayout.LayoutParams(-1, dp(160)))
+                complaintAttachments[complaintKey(complaint)].orEmpty().forEach { attachment ->
+                    content.addView(complaintAttachmentView(complaint, attachment), marginParams(0, 8, 0, 0))
+                }
                 content.addView(actionButton(languageText("Ajouter un fichier", "إضافة ملف")) {
-                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }, 803)
+                    showAttachmentSourceChooser(
+                        onScanDocument = { launchDocumentScanner(808) },
+                        onTakePhoto = { launchAttachmentCamera(806) },
+                        onChooseFile = { launchAttachmentPicker(803) }
+                    )
                 }.apply { tabActionStyle() }, marginParams(0, 12, 0, 0))
             }
         }
@@ -17774,6 +18750,7 @@ class MainActivity : Activity() {
                 complaintRecords.removeAll { it.number == complaint.number && it.year == complaint.year }
                 payments.removeAll { it.isComplaint && it.caseNumber == complaint.number && it.caseYear == complaint.year }
                 complaintUpdates.remove(complaintKey(complaint))
+                removeComplaintAttachments(complaint)
                 saveLocalData()
                 saveComplaints()
                 showPlaintesPage()
@@ -18451,6 +19428,7 @@ class MainActivity : Activity() {
             val newKey = complaintKey(updated)
             if (oldKey != newKey) {
                 complaintUpdates.remove(oldKey)?.let { complaintUpdates[newKey] = it }
+                complaintAttachments.remove(oldKey)?.let { complaintAttachments[newKey] = it }
             }
             complaintUpdates[newKey]?.let { updates ->
                 val filingUpdateIndex = updates.indexOfLast {
@@ -18566,13 +19544,31 @@ class MainActivity : Activity() {
             values.forEach { u -> arr.put(JSONObject().apply { put("date", u.date); put("status", u.status); put("reason", u.reason) }) }
             updates.put(key, arr)
         }
-        account.edit().putString("complaints", array.toString()).putString("complaintUpdates", updates.toString()).apply()
+        val attachments = JSONObject()
+        complaintAttachments.forEach { (key, values) ->
+            attachments.put(key, JSONArray().apply {
+                values.forEach { attachment ->
+                    put(JSONObject().apply {
+                        put("name", attachment.name)
+                        put("uri", attachment.uri)
+                        put("type", attachment.type)
+                        put("title", attachment.title)
+                    })
+                }
+            })
+        }
+        account.edit()
+            .putString("complaints", array.toString())
+            .putString("complaintUpdates", updates.toString())
+            .putString("complaintAttachments", attachments.toString())
+            .apply()
         rescheduleNotificationAlarms()
     }
 
     private fun loadComplaints() {
         complaintRecords.clear()
         complaintUpdates.clear()
+        complaintAttachments.clear()
         val saved = account.getString("complaints", "")
         if (!saved.isNullOrBlank()) runCatching {
             val array = JSONArray(saved)
@@ -18592,6 +19588,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val savedAttachments = account.getString("complaintAttachments", "")
+        if (!savedAttachments.isNullOrBlank()) runCatching {
+            val objectData = JSONObject(savedAttachments)
+            objectData.keys().forEach { key ->
+                val array = objectData.getJSONArray(key)
+                complaintAttachments[key] = MutableList(array.length()) { index ->
+                    val item = array.getJSONObject(index)
+                    val name = item.optString("name")
+                    CaseAttachment(name, item.optString("uri"), item.optString("type"), item.optString("title", name))
+                }
+            }
+        }.onFailure { error ->
+            android.util.Log.e("MaktabiAttachments", "Could not load complaint attachments.", error)
+        }
     }
 
     private fun showAddComplaintDialog() {
@@ -18604,6 +19614,8 @@ class MainActivity : Activity() {
         fun addClientForm() {
             val first = suggestedInput("Prénom", "الاسم")
             val last = suggestedInput("Nom", "اللقب")
+            styleInput(first.second)
+            styleInput(last.second)
             bindClientNameInputs(first.second, last.second, suggestions)
             val position = positionField(true)
             clientsContainer.addView(nameFieldsRow(first.first, last.first), marginParams(0, 12, 0, 0))
@@ -18629,6 +19641,8 @@ class MainActivity : Activity() {
         fun addAdverseForm() {
             val first = suggestedInput("Prénom adverse", "اسم الخصم")
             val last = suggestedInput("Nom adverse", "لقب الخصم")
+            styleInput(first.second)
+            styleInput(last.second)
             val position = positionField(true)
             val details = additionalClientDetailsSection()
             val phone = labeledInput("Tel adverse", "هاتف الخصم")

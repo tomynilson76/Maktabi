@@ -3,7 +3,11 @@ package com.maktabi.app
 import java.text.Normalizer
 import java.util.Locale
 
-internal data class AppealParty(val name: String, val role: String)
+internal data class AppealParty(
+    val name: String,
+    val role: String,
+    val position: String = ""
+)
 
 internal data class AppealPartyGroups(val appellants: List<String>, val respondents: List<String>)
 
@@ -16,11 +20,16 @@ internal object AppealPartyParser {
             if (party.isBlank()) return@mapNotNull null
 
             val match = roleSuffix.find(party) ?: return@mapNotNull AppealParty(party, defaultRole)
-            val role = normalizeRole(match.groupValues[1])
+            val roleParts = match.groupValues[1].split(" · ", limit = 2)
+            val role = normalizeRole(roleParts.first())
             if (role == null) {
                 AppealParty(party, defaultRole)
             } else {
-                AppealParty(party.removeRange(match.range).trim(), role)
+                AppealParty(
+                    party.removeRange(match.range).trim(),
+                    role,
+                    roleParts.getOrNull(1).orEmpty().trim()
+                )
             }
         }
 
@@ -30,10 +39,15 @@ internal object AppealPartyParser {
         respondentLabel: String
     ): AppealPartyGroups = AppealPartyGroups(
         appellants = parties.filter { it.role == "appellant" }
-            .map { "${it.name} ($appellantLabel)" },
+            .map { format(it, appellantLabel) },
         respondents = parties.filter { it.role == "respondent" }
-            .map { "${it.name} ($respondentLabel)" }
+            .map { format(it, respondentLabel) }
     )
+
+    private fun format(party: AppealParty, roleLabel: String): String {
+        val position = party.position.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
+        return "${party.name} ($roleLabel$position)"
+    }
 
     private fun normalizeRole(value: String): String? {
         val normalized = normalize(value)
