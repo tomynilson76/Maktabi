@@ -2,9 +2,9 @@
 
 The original Maktabi theme artwork and bundled language fonts were created by Mekki Mohamed. They are reserved under the terms in the repository's [copyright and license notice](../../../../LICENSE.md). Third-party materials, including legal texts, are excluded and retain their applicable terms.
 
-The app uses the Premium theme assets in `theme3` and the fixed language fonts `fonts/arabic_1.ttf` and `fonts/french_1.ttf`. Keep those files in place when updating the app's assets.
+The app uses the Premium theme assets in `theme3` and the fixed language fonts `fonts/arabic_1.ttf` and `fonts/french_1.ttf`. Pixel-identical theme images are stored once; `theme_asset_aliases.tsv` preserves their logical names for both themes. Keep that alias file and the shared image targets when updating theme assets.
 
-Dark-mode colors are editable in `Dark Mode/theme.json`, and dark-mode images are independently editable in `Dark Mode/theme3/`. The app uses that complete copied asset set only in dark mode; light mode keeps the original `theme3` artwork and backgrounds. See `Dark Mode/README.md` for details.
+Dark-mode colors are editable in `Dark Mode/theme.json`, and dark-mode-specific images are in `Dark Mode/theme3/`. Pixel-identical images can be shared between themes through `theme_asset_aliases.tsv`; light and dark mode still resolve their own logical asset names. See `Dark Mode/README.md` for details.
 
 Theme3 images use shared names for page backgrounds, buttons, inputs, popups, and cards. Page-specific controls can use a page suffix, such as `button_dashboard.png` or `popup_profile.png`; the app checks the page-specific image before the generic image.
 
@@ -12,7 +12,7 @@ The dashboard notification bell uses `theme3/icon_notification_bell.png`; replac
 
 The notifications page background uses `theme3/notifications.png`; it starts as a copy of `dashboard.png` and can be edited independently.
 
-Dashboard quick access uses `button_half_access_rapide.png` for its six half-width shortcuts and `button_dashboard.png` for its full-width shortcut. `button_access_rapide.png` is also available as a full-width quick-access asset.
+Dashboard quick access uses `button_half_access_rapide.png` for its six half-width shortcuts and `button_dashboard.png` for its full-width shortcut.
 
 The Save and Add actions in all three employment schedule edit tabs use `button_save.png`.
 
@@ -25,8 +25,6 @@ Countdown text and behavior remain code-driven; their editable backgrounds are t
 - `countdown_button_deadline_expired.png`: `انتهى الأجل` (complaint deadline).
 - `countdown_button_followup_expired.png`: `انتهى الأجل` (follow-up recours deadline; this state is red).
 - `countdown_button_recours_expired.png`: `منتهية` (recours deadline).
-
-Calendar case and appeal cards use `card_calendar_case.png` (1080x360 px). The month grid panel uses its standalone `calendar_month.png` asset (760x700 px), separate from the `calendar.png` page background and shared popup assets.
 
 Dark-mode calendar and clock pickers use independently editable copies in `Dark Mode/theme3/`: selected day/time, header, confirm, and cancel PNGs. The app keeps using the original `res/drawable` files in light mode.
 

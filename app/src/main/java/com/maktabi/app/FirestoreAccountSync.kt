@@ -13,6 +13,9 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.Transaction
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 internal class FirestoreAccountSync(
     context: Context,
@@ -37,6 +40,10 @@ internal class FirestoreAccountSync(
         .collection("sync")
         .document("state")
     private val syncFiles = FirestoreSyncFiles(context, userId, deviceId)
+    private val deviceState = context.applicationContext.getSharedPreferences(
+        "$SYNC_STATE_PREFERENCES_PREFIX${userId.replace(Regex("[^A-Za-z0-9_-]"), "_")}",
+        Context.MODE_PRIVATE
+    )
     private val handler = Handler(Looper.getMainLooper())
     private var snapshotListener: ListenerRegistration? = null
     private var started = false
@@ -51,6 +58,7 @@ internal class FirestoreAccountSync(
     private var pendingRemoteSnapshot: DocumentSnapshot? = null
     private var localDirty = false
     private var lastCloudData: Map<String, Any>? = null
+    private var localDataAtStart: Map<String, Any>? = null
     private var readyNotified = false
     private var retryAttempt = 0
     private var lastErrorText = ""
@@ -63,15 +71,22 @@ internal class FirestoreAccountSync(
     private val uploadRetryRunnable = Runnable { uploadLatest() }
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key in FirestoreSyncCodec.excludedPreferenceKeys || closed) return@OnSharedPreferenceChangeListener
-        if (!initialized) {
-            if (serverConfirmedMissing && !conflictPaused) bootstrapIfNeeded()
-            return@OnSharedPreferenceChangeListener
-        }
         try {
             val current = localSnapshot()
-            if (current != lastCloudData) {
+            val baseline = lastCloudData ?: readPersistedBaseline()
+            val comparison = baseline ?: localDataAtStart
+            if (comparison != null && current != comparison) {
+                persistPendingLocalChanges(true)
+                localDirty = true
+                if (initialized) queueUpload()
+            } else if (initialized && current != lastCloudData) {
+                persistPendingLocalChanges(true)
                 localDirty = true
                 queueUpload()
+            }
+            if (!initialized) {
+                if (serverConfirmedMissing && !conflictPaused) bootstrapIfNeeded()
+                return@OnSharedPreferenceChangeListener
             }
         } catch (error: Exception) {
             reportError(error)
@@ -81,6 +96,10 @@ internal class FirestoreAccountSync(
     fun start() {
         if (started || closed) return
         started = true
+        lastCloudData = readPersistedBaseline()
+        localDataAtStart = localSnapshot()
+        localDirty = deviceState.getBoolean(PENDING_LOCAL_CHANGES_KEY, false) ||
+            (lastCloudData != null && localDataAtStart != lastCloudData)
         account.registerOnSharedPreferenceChangeListener(preferenceListener)
         snapshotListener = document.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (closed) return@addSnapshotListener
@@ -155,7 +174,20 @@ internal class FirestoreAccountSync(
                                 writeManualSnapshot(localData, ::complete)
                             }
                             else -> {
-                                val merged = FirestoreSyncMerge.merge(localData, cloudData, deviceId)
+                                val baseline = lastCloudData ?: readPersistedBaseline()
+                                val hasPendingChanges =
+                                    deviceState.getBoolean(PENDING_LOCAL_CHANGES_KEY, false) ||
+                                        (baseline != null && localData != baseline)
+                                val merged = if (baseline != null || hasPendingChanges) {
+                                    FirestoreSyncMerge.mergeLocalChanges(
+                                        baseline ?: cloudData,
+                                        localData,
+                                        cloudData,
+                                        deviceId
+                                    )
+                                } else {
+                                    FirestoreSyncMerge.merge(localData, cloudData, deviceId)
+                                }
                                 applyCloudData(merged, cloudBaseline = cloudData, onComplete = ::complete)
                             }
                         }
@@ -172,13 +204,19 @@ internal class FirestoreAccountSync(
     }
 
     private fun writeManualSnapshot(data: Map<String, Any>, onComplete: (Exception?) -> Unit) {
+        val baseline = lastCloudData ?: readPersistedBaseline()
         firestore.runTransaction { transaction: Transaction ->
             val snapshot = transaction.get(document)
             val cloudData = if (snapshot.exists()) readCloudData(snapshot) else emptyMap()
             val mergedData = when {
                 !snapshot.exists() -> data
                 cloudData == data -> cloudData
-                else -> FirestoreSyncMerge.merge(data, cloudData, deviceId)
+                else -> FirestoreSyncMerge.mergeLocalChanges(
+                    baseline ?: cloudData,
+                    data,
+                    cloudData,
+                    deviceId
+                )
             }
             if (!snapshot.exists() || mergedData != cloudData) {
                 transaction.set(document, cloudDocument(mergedData))
@@ -190,6 +228,7 @@ internal class FirestoreAccountSync(
                     markReady(it)
                     try {
                         localDirty = localSnapshot() != it
+                        persistPendingLocalChanges(localDirty)
                         if (localDirty) queueUpload(0)
                         onComplete(null)
                     } catch (error: Exception) {
@@ -228,7 +267,7 @@ internal class FirestoreAccountSync(
                 return
             }
             if (!initialized) {
-                reconcileInitialData(cloudData)
+                reconcileInitialData(cloudData, snapshot.getString("updatedBy"))
                 return
             }
 
@@ -236,9 +275,14 @@ internal class FirestoreAccountSync(
             if (localData == cloudData) {
                 lastCloudData = cloudData
                 localDirty = false
+                persistBaseline(cloudData)
+                persistPendingLocalChanges(false)
                 return
             }
-            if (localData != lastCloudData) localDirty = true
+            if (localData != lastCloudData) {
+                localDirty = true
+                persistPendingLocalChanges(true)
+            }
             if (localDirty || snapshot.metadata.hasPendingWrites()) {
                 localDirty = true
                 queueUpload(0)
@@ -299,17 +343,51 @@ internal class FirestoreAccountSync(
         return true
     }
 
-    private fun reconcileInitialData(cloudData: Map<String, Any>) {
+    private fun reconcileInitialData(cloudData: Map<String, Any>, cloudUpdatedBy: String? = null) {
         val localData = localSnapshot()
+        val baseline = lastCloudData ?: readPersistedBaseline()
+        val hasPendingLocalChanges = deviceState.getBoolean(PENDING_LOCAL_CHANGES_KEY, false) ||
+            (baseline != null && localData != baseline) ||
+            (baseline == null && localDataAtStart != null && localData != localDataAtStart) ||
+            (baseline == null && cloudUpdatedBy == deviceId && localData != cloudData)
         when {
             localData == cloudData -> markReady(cloudData)
+            hasPendingLocalChanges -> {
+                persistPendingLocalChanges(true)
+                if (initialMergeInProgress) return
+                initialMergeInProgress = true
+                syncFiles.uploadSnapshot(account.all)
+                    .addOnSuccessListener { uploadedLocalData ->
+                        initialMergeInProgress = false
+                        if (closed) return@addOnSuccessListener
+                        val mergeBase = baseline ?: cloudData
+                        val mergedData = FirestoreSyncMerge.mergeLocalChanges(
+                            mergeBase,
+                            uploadedLocalData,
+                            cloudData,
+                            deviceId
+                        )
+                        applyCloudData(mergedData, cloudBaseline = cloudData)
+                    }
+                    .addOnFailureListener { error ->
+                        initialMergeInProgress = false
+                        reportError(error)
+                        handler.postDelayed({
+                            if (!closed && !initialized && !conflictPaused) {
+                                reconcileInitialData(cloudData, cloudUpdatedBy)
+                            }
+                        }, nextRetryDelay())
+                    }
+            }
             localData.isEmpty() && cloudData.isNotEmpty() -> applyCloudData(cloudData)
             cloudData.isEmpty() && localData.isNotEmpty() -> {
                 markReady(cloudData)
                 localDirty = true
+                persistPendingLocalChanges(true)
                 queueUpload(0)
             }
             localData.isEmpty() && cloudData.isEmpty() -> markReady(cloudData)
+            baseline != null && localData == baseline -> applyCloudData(cloudData)
             else -> {
                 if (initialMergeInProgress) return
                 initialMergeInProgress = true
@@ -396,7 +474,14 @@ internal class FirestoreAccountSync(
         conflictPaused = false
         serverConfirmedMissing = false
         lastCloudData = data
-        localDirty = false
+        localDirty = try {
+            localSnapshot() != data
+        } catch (error: Exception) {
+            reportError(error)
+            true
+        }
+        persistBaseline(data)
+        persistPendingLocalChanges(localDirty)
         retryAttempt = 0
         if (!readyNotified) {
             readyNotified = true
@@ -469,8 +554,10 @@ internal class FirestoreAccountSync(
                     conflictPaused = false
                     lastCloudData = cloudBaseline
                     retryAttempt = 0
-                    localDirty = localSnapshot() != cloudBaseline
                     editor.apply()
+                    localDirty = localSnapshot() != cloudBaseline
+                    persistBaseline(cloudBaseline)
+                    persistPendingLocalChanges(localDirty)
                     if (!readyNotified) {
                         readyNotified = true
                         Log.i(TAG, "Cloud account sync is ready.")
@@ -527,24 +614,49 @@ internal class FirestoreAccountSync(
                     uploadInProgress = false
                     return@addOnSuccessListener
                 }
-                if (data == lastCloudData) {
-                    uploadInProgress = false
-                    localDirty = false
-                    return@addOnSuccessListener
+                val baseline = lastCloudData ?: readPersistedBaseline()
+                firestore.runTransaction { transaction: Transaction ->
+                    val snapshot = transaction.get(document)
+                    val cloudData = if (snapshot.exists()) readCloudData(snapshot) else emptyMap()
+                    val mergedData = when {
+                        !snapshot.exists() -> data
+                        cloudData == data -> cloudData
+                        else -> FirestoreSyncMerge.mergeLocalChanges(
+                            baseline ?: cloudData,
+                            data,
+                            cloudData,
+                            deviceId
+                        )
+                    }
+                    if (!snapshot.exists() || mergedData != cloudData) {
+                        transaction.set(document, cloudDocument(mergedData))
+                    }
+                    mergedData
                 }
-                document.set(cloudDocument(data))
                     .addOnSuccessListener {
                         uploadInProgress = false
                         retryAttempt = 0
-                        lastCloudData = data
                         val current = try {
                             localSnapshot()
                         } catch (error: Exception) {
+                            localDirty = true
+                            persistPendingLocalChanges(true)
                             reportError(error)
                             return@addOnSuccessListener
                         }
-                        localDirty = current != data
-                        if (localDirty) queueUpload(0)
+                        val resolved = if (current == data) {
+                            it
+                        } else {
+                            FirestoreSyncMerge.mergeLocalChanges(data, current, it, deviceId)
+                        }
+                        if (resolved != it || current != it) {
+                            applyCloudData(resolved, cloudBaseline = it)
+                        } else {
+                            lastCloudData = it
+                            localDirty = false
+                            persistBaseline(it)
+                            persistPendingLocalChanges(false)
+                        }
                     }
                     .addOnFailureListener { error ->
                         uploadInProgress = false
@@ -583,6 +695,79 @@ internal class FirestoreAccountSync(
         val delay = (1_000L shl retryAttempt.coerceAtMost(6)).coerceAtMost(60_000L)
         retryAttempt++
         return delay
+    }
+
+    private fun persistBaseline(data: Map<String, Any>) {
+        try {
+            val encoded = FirestoreSyncCodec.encode(data)
+            val json = JSONObject().apply {
+                encoded.forEach { (key, value) -> put(key, toJsonCompatible(value)) }
+            }.toString()
+            if (!deviceState.edit().putString(LAST_CLOUD_DATA_KEY, json).commit()) {
+                throw IllegalStateException("Could not persist the last synchronized account snapshot.")
+            }
+        } catch (error: JSONException) {
+            reportError(error)
+        } catch (error: IllegalArgumentException) {
+            reportError(error)
+        } catch (error: IllegalStateException) {
+            reportError(error)
+        }
+    }
+
+    private fun readPersistedBaseline(): Map<String, Any>? {
+        val serialized = deviceState.getString(LAST_CLOUD_DATA_KEY, null) ?: return null
+        return try {
+            val encoded = linkedMapOf<String, Any>()
+            val json = JSONObject(serialized)
+            json.keys().forEach { key ->
+                val value = fromJsonCompatible(json.get(key))
+                    ?: throw IllegalArgumentException("The saved sync baseline contains a null value.")
+                encoded[key] = value
+            }
+            FirestoreSyncCodec.decode(encoded)
+        } catch (error: JSONException) {
+            reportError(error)
+            null
+        } catch (error: IllegalArgumentException) {
+            reportError(error)
+            null
+        }
+    }
+
+    private fun persistPendingLocalChanges(pending: Boolean) {
+        try {
+            if (!deviceState.edit().putBoolean(PENDING_LOCAL_CHANGES_KEY, pending).commit()) {
+                throw IllegalStateException("Could not persist the pending local sync state.")
+            }
+        } catch (error: IllegalStateException) {
+            reportError(error)
+        }
+    }
+
+    private fun toJsonCompatible(value: Any): Any = when (value) {
+        is Map<*, *> -> JSONObject().apply {
+            value.forEach { (key, item) ->
+                val stringKey = key as? String
+                    ?: throw IllegalArgumentException("The saved sync baseline has a non-string key.")
+                put(stringKey, item?.let(::toJsonCompatible) ?: JSONObject.NULL)
+            }
+        }
+        is Iterable<*> -> JSONArray().apply {
+            value.forEach { item -> put(item?.let(::toJsonCompatible) ?: JSONObject.NULL) }
+        }
+        else -> value
+    }
+
+    private fun fromJsonCompatible(value: Any): Any? = when (value) {
+        JSONObject.NULL -> null
+        is JSONObject -> linkedMapOf<String, Any?>().apply {
+            value.keys().forEach { key -> put(key, fromJsonCompatible(value.get(key))) }
+        }
+        is JSONArray -> (0 until value.length()).map { index ->
+            fromJsonCompatible(value.get(index))
+        }
+        else -> value
     }
 
     private fun localSnapshot(): Map<String, Any> = syncFiles.localSnapshot(account.all)
@@ -630,12 +815,47 @@ internal class FirestoreAccountSync(
         if (closed) return
         if (flushPendingData && initialized && !conflictPaused) {
             try {
+                val current = localSnapshot()
+                localDirty = current != lastCloudData
+                persistPendingLocalChanges(localDirty)
+                val baseline = lastCloudData ?: readPersistedBaseline()
                 syncFiles.uploadSnapshot(account.all)
                     .addOnSuccessListener { data ->
-                        if (data != lastCloudData) {
-                            document.set(cloudDocument(data))
-                                .addOnFailureListener(::reportError)
-                        }
+                        firestore.runTransaction { transaction: Transaction ->
+                            val snapshot = transaction.get(document)
+                            val cloudData = if (snapshot.exists()) readCloudData(snapshot) else emptyMap()
+                            val mergedData = when {
+                                !snapshot.exists() -> data
+                                cloudData == data -> cloudData
+                                else -> FirestoreSyncMerge.mergeLocalChanges(
+                                    baseline ?: cloudData,
+                                    data,
+                                    cloudData,
+                                    deviceId
+                                )
+                            }
+                            if (!snapshot.exists() || mergedData != cloudData) {
+                                transaction.set(document, cloudDocument(mergedData))
+                            }
+                            mergedData
+                        }.addOnSuccessListener { mergedData ->
+                            val latest = try {
+                                localSnapshot()
+                            } catch (error: Exception) {
+                                localDirty = true
+                                persistPendingLocalChanges(true)
+                                reportError(error)
+                                return@addOnSuccessListener
+                            }
+                            localDirty = latest != mergedData
+                            if (localDirty) {
+                                persistPendingLocalChanges(true)
+                            } else {
+                                lastCloudData = mergedData
+                                persistBaseline(mergedData)
+                                persistPendingLocalChanges(false)
+                            }
+                        }.addOnFailureListener(::reportError)
                     }
                     .addOnFailureListener(::reportError)
             } catch (error: Exception) {
@@ -655,5 +875,8 @@ internal class FirestoreAccountSync(
         const val TAG = "MaktabiSync"
         const val SCHEMA_VERSION = 1
         const val ERROR_REPORT_INTERVAL_MS = 30_000L
+        const val SYNC_STATE_PREFERENCES_PREFIX = "maktabi_sync_state_"
+        const val LAST_CLOUD_DATA_KEY = "lastCloudData"
+        const val PENDING_LOCAL_CHANGES_KEY = "pendingLocalChanges"
     }
 }

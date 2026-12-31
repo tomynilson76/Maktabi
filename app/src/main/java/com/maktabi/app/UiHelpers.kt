@@ -212,7 +212,9 @@ fun Context.accentColor(): Int = gold
 fun View.applyPageBackground() {
     val folder = if (maktabiDarkMode) "Dark Mode/theme3" else "theme3"
     background = runCatching {
-        context.assets.open("$folder/welcome.png").use { Drawable.createFromStream(it, "$folder/welcome.png") }
+        ThemeAssetStore.open(context, "$folder/welcome.png").use {
+            Drawable.createFromStream(it, "$folder/welcome.png")
+        }
     }.getOrNull()
 }
 

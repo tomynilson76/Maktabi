@@ -72,4 +72,44 @@ class FirestoreSyncMergeTest {
         assertEquals("Remote note", notes.getString("12-26"))
         assertEquals(2, archive.length())
     }
+
+    @Test
+    fun localChangesWinAgainstTheirBaseWhileRemoteChangesAndDeletesMerge() {
+        val base = mapOf(
+            "cases" to """[
+                {"number":"10","year":"26","title":"Original"},
+                {"number":"20","year":"26","title":"Delete locally"}
+            ]""",
+            "updates" to """{"10-26":[{"date":"01/01/2026","status":"Hearing","reason":"Old"}]}"""
+        )
+        val local = mapOf(
+            "cases" to """[
+                {"number":"10","year":"26","title":"Local edit"},
+                {"number":"30","year":"26","title":"Local addition"}
+            ]""",
+            "updates" to """{}"""
+        )
+        val cloud = mapOf(
+            "cases" to """[
+                {"number":"10","year":"26","title":"Cloud edit"},
+                {"number":"20","year":"26","title":"Delete locally"},
+                {"number":"12","year":"26","title":"Remote addition"}
+            ]""",
+            "updates" to """{"10-26":[{"date":"02/01/2026","status":"Hearing","reason":"Remote update"}]}"""
+        )
+
+        val merged = FirestoreSyncMerge.mergeLocalChanges(base, local, cloud, "device-local")
+        val cases = JSONArray(merged.getValue("cases") as String)
+        val casesByNumber = (0 until cases.length())
+            .map(cases::getJSONObject)
+            .associateBy { it.getString("number") }
+        val updates = JSONObject(merged.getValue("updates") as String)
+        val archive = JSONArray(merged.getValue("syncConflictArchive") as String)
+
+        assertEquals(setOf("10", "12", "30"), casesByNumber.keys)
+        assertEquals("Local edit", casesByNumber.getValue("10").getString("title"))
+        assertEquals("Remote addition", casesByNumber.getValue("12").getString("title"))
+        assertTrue(!updates.has("10-26"))
+        assertTrue(archive.length() > 0)
+    }
 }

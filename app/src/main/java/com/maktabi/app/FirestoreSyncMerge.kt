@@ -6,6 +6,7 @@ import org.json.JSONObject
 
 internal object FirestoreSyncMerge {
     private const val CONFLICT_ARCHIVE_KEY = "syncConflictArchive"
+    private object Missing
 
     fun merge(
         local: Map<String, Any>,
@@ -40,6 +41,169 @@ internal object FirestoreSyncMerge {
             merged[CONFLICT_ARCHIVE_KEY] = existingConflicts.toString()
         }
         return merged
+    }
+
+    fun mergeLocalChanges(
+        base: Map<String, Any>,
+        local: Map<String, Any>,
+        cloud: Map<String, Any>,
+        deviceId: String
+    ): Map<String, Any> {
+        val conflicts = linkedMapOf<String, JSONObject>()
+        val merged = linkedMapOf<String, Any>()
+        val keys = (base.keys + local.keys + cloud.keys).toSortedSet()
+
+        keys.filter { it != CONFLICT_ARCHIVE_KEY }.forEach { key ->
+            val value = mergeLocalValue(
+                key,
+                key,
+                base[key] ?: Missing,
+                local[key] ?: Missing,
+                cloud[key] ?: Missing,
+                deviceId,
+                conflicts
+            )
+            if (value !== Missing) merged[key] = value
+        }
+
+        val existingConflicts = JSONArray()
+        listOf(local[CONFLICT_ARCHIVE_KEY], cloud[CONFLICT_ARCHIVE_KEY]).forEach { value ->
+            if (value is String) {
+                parseArray(value)?.let { array ->
+                    for (index in 0 until array.length()) addUnique(existingConflicts, array.get(index))
+                }
+            }
+        }
+        conflicts.values.forEach { addUnique(existingConflicts, it) }
+        if (existingConflicts.length() > 0) {
+            merged[CONFLICT_ARCHIVE_KEY] = existingConflicts.toString()
+        }
+        return merged
+    }
+
+    private fun mergeLocalValue(
+        preference: String,
+        path: String,
+        base: Any,
+        local: Any,
+        cloud: Any,
+        deviceId: String,
+        conflicts: MutableMap<String, JSONObject>
+    ): Any {
+        if (equivalentState(local, base)) return cloud
+        if (equivalentState(cloud, base)) return local
+        if (equivalentState(local, cloud)) return local
+
+        val localJson = (local as? String)?.let(::parseJson)
+        val cloudJson = (cloud as? String)?.let(::parseJson)
+        val baseJson = (base as? String)?.let(::parseJson)
+        if (localJson != null &&
+            cloudJson != null &&
+            localJson::class == cloudJson::class &&
+            (base === Missing || baseJson?.let { it::class == localJson::class } == true)
+        ) {
+            val jsonBase = if (base === Missing) Missing else requireNotNull(baseJson)
+            return mergeLocalJson(
+                preference,
+                path,
+                jsonBase,
+                localJson,
+                cloudJson,
+                deviceId,
+                conflicts
+            ).toString()
+        }
+
+        recordLocalConflict(preference, path, local, cloud, deviceId, conflicts)
+        return local
+    }
+
+    private fun mergeLocalJson(
+        preference: String,
+        path: String,
+        base: Any,
+        local: Any,
+        cloud: Any,
+        deviceId: String,
+        conflicts: MutableMap<String, JSONObject>
+    ): Any = when {
+        local is JSONObject && cloud is JSONObject -> {
+            val baseObject = base as? JSONObject
+            val keys = (baseObject?.keys()?.asSequence()?.toList().orEmpty() +
+                local.keys().asSequence().toList() +
+                cloud.keys().asSequence().toList()).toSortedSet()
+            JSONObject().apply {
+                keys.forEach { key ->
+                    val value = mergeLocalValue(
+                        preference,
+                        "$path.$key",
+                        baseObject?.takeIf { it.has(key) }?.get(key) ?: Missing,
+                        local.takeIf { it.has(key) }?.get(key) ?: Missing,
+                        cloud.takeIf { it.has(key) }?.get(key) ?: Missing,
+                        deviceId,
+                        conflicts
+                    )
+                    if (value !== Missing) put(key, value)
+                }
+            }
+        }
+        local is JSONArray && cloud is JSONArray -> {
+            val baseItems = (base as? JSONArray)?.let { arrayItems(preference, it) }.orEmpty()
+            val localItems = arrayItems(preference, local)
+            val cloudItems = arrayItems(preference, cloud)
+            val ids = (baseItems.keys + localItems.keys + cloudItems.keys).distinct()
+            JSONArray().apply {
+                ids.forEach { id ->
+                    val value = mergeLocalValue(
+                        preference,
+                        "$path[$id]",
+                        baseItems[id] ?: Missing,
+                        localItems[id] ?: Missing,
+                        cloudItems[id] ?: Missing,
+                        deviceId,
+                        conflicts
+                    )
+                    if (value !== Missing) put(value)
+                }
+            }
+        }
+        else -> local
+    }
+
+    private fun arrayItems(preference: String, array: JSONArray): LinkedHashMap<String, Any> {
+        val occurrences = mutableMapOf<String, Int>()
+        return linkedMapOf<String, Any>().apply {
+            for (index in 0 until array.length()) {
+                val value = array.get(index)
+                val identity = itemIdentity(preference, value)
+                val occurrence = occurrences.getOrDefault(identity, 0)
+                occurrences[identity] = occurrence + 1
+                put("$identity#$occurrence", value)
+            }
+        }
+    }
+
+    private fun equivalentState(first: Any, second: Any): Boolean =
+        if (first === Missing || second === Missing) first === second else equivalent(first, second)
+
+    private fun recordLocalConflict(
+        preference: String,
+        path: String,
+        local: Any,
+        cloud: Any,
+        deviceId: String,
+        conflicts: MutableMap<String, JSONObject>
+    ) {
+        fun valueForArchive(value: Any): Any =
+            if (value === Missing) JSONObject.NULL else canonical(value)
+
+        val entry = JSONObject()
+            .put("preference", preference)
+            .put("path", path)
+            .put("deviceId", deviceId)
+            .put("local", valueForArchive(local))
+            .put("cloud", valueForArchive(cloud))
+        conflicts[canonical(entry)] = entry
     }
 
     private fun mergeValue(
